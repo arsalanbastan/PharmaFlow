@@ -69,6 +69,12 @@ export class InvoicesController {
     return this.invoices.accountingCompanies();
   }
 
+  @Patch(':id/cheques/:chequeId/clearing')
+  updateChequeClearing(@Param('id') id: string, @Param('chequeId') chequeId: string,
+    @Body() body: { status: string; reason: string; expectedStatus: string | null }) {
+    return this.invoices.updateChequeClearing(id, chequeId, body?.status, body?.reason, body?.expectedStatus ?? null);
+  }
+
   @Get(':id/settlement-history')
   settlementHistory(@Param('id') id: string) {
     return this.invoices.settlementHistory(id);
