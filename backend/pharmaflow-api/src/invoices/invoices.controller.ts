@@ -59,6 +59,11 @@ export class InvoicesController {
     return this.invoices.updatePaymentStatus(id, dto.isPaid);
   }
 
+  @Get('accounting/companies')
+  accountingCompanies() {
+    return this.invoices.accountingCompanies();
+  }
+
   @Get(':id')
   findOne(@Param('id') id: string) {
     return this.invoices.findOne(id);
