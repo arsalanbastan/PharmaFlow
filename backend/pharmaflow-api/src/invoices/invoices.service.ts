@@ -171,6 +171,63 @@ export class InvoicesService {
       receivableBasis: 'EXPLICIT_LEDGER_ONLY', receivableEntryCount: entries.length };
   }
 
+  async createCompanyOffset(companyId: string, body: { id: string; invoiceIds: string[]; amount: string; effectiveDate: string; reference: string; description: string }) {
+    if (!UUID_PATTERN.test(companyId) || !body || !UUID_PATTERN.test(body.id ?? '') ||
+        !Array.isArray(body.invoiceIds) || body.invoiceIds.length > 200 ||
+        body.invoiceIds.some(id => typeof id !== 'string') ||
+        typeof body.amount !== 'string' || !/^\d{1,16}(\.\d{1,4})?$/.test(body.amount) ||
+        typeof body.reference !== 'string' || !body.reference.trim() || body.reference.length > 200 ||
+        typeof body.description !== 'string' || !body.description.trim() || body.description.length > 1000 ||
+        typeof body.effectiveDate !== 'string') throw new BadRequestException('Invalid offset document.');
+    const invoiceIds = this.uniqueInvoiceIds(body.invoiceIds);
+    const iso = sourceDateToIso(body.effectiveDate);
+    const amount = new Prisma.Decimal(body.amount);
+    if (!iso || amount.lte(0)) throw new BadRequestException('Invalid offset date or amount.');
+    const today = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Tehran', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
+    if (iso !== today) throw new BadRequestException('Offset effective date must be today to avoid backdated or future balance distortion.');
+    const effectiveDate = new Date(iso + 'T00:00:00Z');
+    const reference = body.reference.trim(), description = body.description.trim();
+    const requestHash = createHash('sha256').update(JSON.stringify({companyId,invoiceIds,amount:amount.toString(),iso,reference,description})).digest('hex');
+    const replay = async () => {
+      const row = await this.prisma.companyOffset.findUnique({where:{id:body.id},include:{allocations:true}});
+      if (row && row.requestHash !== requestHash) throw new ConflictException('Offset ID already used with different data.');
+      return row;
+    };
+    const previous = await replay();
+    if (previous) return previous;
+    try {
+      return await this.prisma.$transaction(async tx => {
+        await tx.$queryRaw`SELECT "id" FROM "companies" WHERE "id"::text = ${companyId} FOR UPDATE`;
+        const company = await tx.company.findFirst({where:{id:companyId,deletedAt:null}});
+        if (!company) throw new NotFoundException('Company not found.');
+        await tx.$queryRaw`SELECT "id" FROM "arsen_invoices" WHERE "id"::text IN (${Prisma.join(invoiceIds)}) ORDER BY "id" FOR UPDATE`;
+        const rows = await tx.arsenInvoice.findMany({where:{id:{in:invoiceIds}},select:this.settlementInvoiceSelect()});
+        const invoices = this.validateSettlementInvoices(invoiceIds,rows);
+        if (invoices.some(invoice => invoice.company.id !== companyId ||
+            !sourceDateToIso(invoice.invoiceDate) || sourceDateToIso(invoice.invoiceDate)! > iso))
+          throw new BadRequestException('Invoices must belong to this company and not be future dated.');
+        const entries = await tx.companyReceivableEntry.findMany({where:{companyId,effectiveDate:{lte:effectiveDate}}});
+        const offsets = await tx.companyOffset.findMany({where:{companyId}});
+        const receivable = entries.reduce((sum,e)=>e.kind==='RECEIVABLE'?sum.plus(e.amount):sum.minus(e.amount),new Prisma.Decimal(0))
+          .minus(offsets.reduce((sum,e)=>sum.plus(e.amount),new Prisma.Decimal(0)));
+        if (amount.gt(receivable)) throw new BadRequestException('Offset exceeds recorded receivable balance.');
+        invoices.sort((a,b)=>(invoiceDueDate(a)??'9999-12-31').localeCompare(invoiceDueDate(b)??'9999-12-31') || a.id.localeCompare(b.id));
+        const balances = new Map(invoices.map(invoice=>[invoice.id,new Prisma.Decimal(this.paymentSummary(invoice).remainingAmount)]));
+        const payable = [...balances.values()].reduce((sum,value)=>sum.plus(value),new Prisma.Decimal(0));
+        if (amount.gt(payable)) throw new BadRequestException('Offset exceeds selected invoice balance.');
+        const allocations = this.allocateAmount(amount,invoices,balances);
+        const result = await tx.companyOffset.create({data:{id:body.id,companyId,amount,effectiveDate,reference,description,requestHash,
+          allocations:{create:allocations.map(a=>({invoiceId:a.invoiceId,amount:a.amount}))}},include:{allocations:true}});
+        await this.auditLog.record({action:'CREATE_COMPANY_OFFSET',entityType:'COMPANY_OFFSET',entityId:result.id,after:result},tx);
+        return result;
+      },{isolationLevel:Prisma.TransactionIsolationLevel.Serializable});
+    } catch (error) {
+      const committed = await replay();
+      if (committed) return committed;
+      throw error;
+    }
+  }
+
   async listReceivableEntries(companyId: string) {
     if (!UUID_PATTERN.test(companyId)) throw new BadRequestException('Invalid company id.');
     return this.prisma.companyReceivableEntry.findMany({ where: { companyId },
