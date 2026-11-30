@@ -71,6 +71,12 @@ class ManagerInvoicesRepository {
     );
   }
 
+  Future<List<Map<String, dynamic>>> settlementHistory(String id) async {
+    final payload = await _apiClient.get('${ApiConstants.invoicesEndpoint}/$id/settlement-history');
+    if (payload is! Map || payload['items'] is! List) throw const ApiDecodingException('Invalid settlement history.');
+    return (payload['items'] as List).map((r) => Map<String, dynamic>.from(r as Map)).toList();
+  }
+
   Future<ManagerInvoiceDetails> getById(String invoiceId) async {
     final normalizedId = invoiceId.trim();
 
