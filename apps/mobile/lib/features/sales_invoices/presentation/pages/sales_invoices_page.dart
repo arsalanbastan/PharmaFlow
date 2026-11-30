@@ -1,4 +1,7 @@
 import 'dart:io';
+import 'dart:math';
+import '../../../invoices/data/manager_invoices_repository.dart';
+import '../../../invoices/domain/manager_invoice.dart';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
@@ -95,12 +98,46 @@ class _SalesInvoicesPageState extends ConsumerState<SalesInvoicesPage> {
 
   bool _showHistory = false;
 
+  String? _companySaleRequestId;
+  Map<String,dynamic>? _companySalePayload;
+  String _newRequestId() {
+    final random = Random.secure();
+    final bytes = List.generate(16, (_) => random.nextInt(256));
+    bytes[6] = (bytes[6] & 15) | 64;
+    bytes[8] = (bytes[8] & 63) | 128;
+    final h = bytes.map((b) => b.toRadixString(16).padLeft(2,'0')).join();
+    return '${h.substring(0,8)}-${h.substring(8,12)}-${h.substring(12,16)}-${h.substring(16,20)}-${h.substring(20)}';
+  }
+
+  Future<({String id,String name})?> _pickCompany(BuildContext context) async {
+    try {
+      final rows = await ManagerInvoicesRepository(ref.read(apiClientProvider)).accountingCompanies();
+      if (!context.mounted) return null;
+      final company = await showDialog<ManagerInvoiceCompany>(context:context,
+        builder: (_) => _CompanySearchDialog(companies:rows));
+      return company == null ? null : (id:company.id,name:company.name);
+    } catch (_) {
+      if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('دریافت شرکت‌ها انجام نشد.')));
+      return null;
+    }
+  }
+
   SalesApi _salesApi(BuildContext context) {
     final api = ref.read(apiClientProvider);
     final canManage =
         ManagerAccessScope.maybeOf(context)?.user.isManager == true;
     return SalesApi((path, {body, method}) async {
       final uri = Uri.parse(path);
+      if (uri.path == '/sales-invoices' && body != null && body['buyerCompanyId'] != null) {
+        if (!canManage) throw StateError('Manager authorization required.');
+        _companySaleRequestId ??= _newRequestId();
+        _companySalePayload ??= {...body,'accountingRequestId':_companySaleRequestId};
+        final result = await api.post('/sales-invoices/company',body:_companySalePayload);
+        if (result is! Map<String,dynamic>) throw const ApiDecodingException('Invalid company sale response.');
+        _companySalePayload = null;
+        _companySaleRequestId = null;
+        return result;
+      }
       final result = switch (method) {
         'PUT' => await api.put(uri.path, body: body),
         _ when body != null => await api.post(uri.path, body: body),
@@ -120,6 +157,7 @@ class _SalesInvoicesPageState extends ConsumerState<SalesInvoicesPage> {
       StaffInvoiceForm(
         api: _salesApi(context),
         onHistory: onHistory,
+        pickCompany: ManagerAccessScope.maybeOf(context)?.user.isManager == true ? _pickCompany : null,
         pickDate: (context, initialDate) => PharmaFlowDatePicker.show(
           context: context,
           initialDate: initialDate,
@@ -286,6 +324,26 @@ class _SalesInvoicesPageState extends ConsumerState<SalesInvoicesPage> {
         },
       ),
     );
+  }
+}
+
+class _CompanySearchDialog extends StatefulWidget {
+  const _CompanySearchDialog({required this.companies});
+  final List<ManagerInvoiceCompany> companies;
+  @override
+  State<_CompanySearchDialog> createState()=>_CompanySearchDialogState();
+}
+class _CompanySearchDialogState extends State<_CompanySearchDialog> {
+  String _query = '';
+  String _normalize(String value)=>value.replaceAll('ي','ی').replaceAll('ك','ک').replaceAll('آ','ا').replaceAll(RegExp(r'\s+'),'').toLowerCase();
+  @override
+  Widget build(BuildContext context) {
+    final rows = widget.companies.where((c)=>_normalize(c.name).contains(_normalize(_query))).toList();
+    return Directionality(textDirection:TextDirection.rtl,child:AlertDialog(title:const Text('انتخاب شرکت طرف حساب'),
+      content:SizedBox(width:420,height:360,child:Column(children:[
+        TextField(autofocus:true,onChanged:(v)=>setState(()=>_query=v),decoration:const InputDecoration(labelText:'جستجوی شرکت',prefixIcon:Icon(Icons.search))),
+        Expanded(child:ListView.builder(itemCount:rows.length,itemBuilder:(context,i)=>ListTile(title:Text(rows[i].name),onTap:()=>Navigator.pop(context,rows[i])))),
+      ])),actions:[TextButton(onPressed:()=>Navigator.pop(context),child:const Text('انصراف'))]));
   }
 }
 
