@@ -13,6 +13,8 @@ import {
   enqueueChequeCreatedPush,
 } from '../push/push-outbox.service';
 import { CreateInvoiceSettlementDto } from './dto/create-invoice-settlement.dto';
+import { invoiceDueDate } from './invoice-due-date';
+import { weightedMaturity } from './settlement-maturity';
 
 type InvoiceListFilters = {
   q?: string;
@@ -256,12 +258,24 @@ export class InvoicesService {
     ]);
     const invoices = this.validateSettlementInvoices(invoiceIds, rows);
 
+    const maturityEntries = invoices.map(invoice => ({
+      amount: new Prisma.Decimal(this.paymentSummary(invoice).remainingAmount).toFixed(4),
+      date: invoiceDueDate(invoice),
+    }));
+    const missingDueDateInvoiceIds = invoices.filter((_, index) => maturityEntries[index].date == null).map(invoice => invoice.id);
+    const weightedDueDate = missingDueDateInvoiceIds.length === 0
+      ? weightedMaturity(maturityEntries.map(entry => ({ amount: entry.amount, date: entry.date! })))
+      : null;
+
     return {
+      weightedDueDate,
+      missingDueDateInvoiceIds,
       company: invoices[0].company,
       invoices: invoices.map((invoice) => ({
         id: invoice.id,
         invoiceNumber: invoice.invoiceNumber,
         invoiceDate: invoice.invoiceDate,
+        dueDate: invoiceDueDate(invoice),
         factorPayablePrice: this.decimalString(invoice.factorPayablePrice),
         ...this.paymentSummary(invoice),
       })),
@@ -629,6 +643,8 @@ export class InvoicesService {
       id: true,
       invoiceNumber: true,
       invoiceDate: true,
+      settlementDate: true,
+      paymentDays: true,
       factorDocType: true,
       factorPayablePrice: true,
       isDeletedInArsen: true,
