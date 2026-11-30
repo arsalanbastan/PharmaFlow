@@ -442,7 +442,7 @@ class _InvoiceSettlementPageState extends ConsumerState<InvoiceSettlementPage> {
       _discountController.text.trim().isEmpty ? BigInt.zero : _units(_discountController.text),
     ];
     if (amounts.any((a) => a == null)) return null;
-    return amounts.fold(BigInt.zero, (sum,a) => sum + a!);
+    return amounts.fold<BigInt>(BigInt.zero, (sum,a) => sum + a!);
   }
 
   double get _enteredTotal =>
