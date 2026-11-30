@@ -183,7 +183,7 @@ class _InvoiceSettlementPageState extends ConsumerState<InvoiceSettlementPage> {
     final cheque = extras.fold(firstCheque, (sum, a) => sum + a!);
     final discount = _discountController.text.trim().isEmpty ? BigInt.zero : _units(_discountController.text);
     final total = _units(data.totalRemainingAmount);
-    if (cash == null || cheque == null || discount == null || total == null ||
+    if (cash == null || discount == null || total == null ||
         cheque <= BigInt.zero || cash + cheque + discount > total) return null;
     // Match server allocation: cash and cheque settle the oldest maturities first;
     // discounts consume the remaining selected balance, without a cash time value.
