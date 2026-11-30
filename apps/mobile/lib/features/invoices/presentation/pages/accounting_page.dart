@@ -11,6 +11,7 @@ import '../../domain/manager_invoice.dart';
 import 'invoice_settlement_page.dart';
 import 'invoices_page.dart';
 import 'receivables_page.dart';
+import 'opening_adjustments_page.dart';
 import 'financial_recovery_page.dart';
 import 'company_offset_dialog.dart';
 
@@ -202,6 +203,14 @@ class _AccountingPageState extends ConsumerState<AccountingPage> {
   Future<void> _openRecovery() async {
     await Navigator.of(context).push(MaterialPageRoute(builder: (_) =>
       FinancialRecoveryPage(repository: _repository)));
+    if (mounted) await _load();
+  }
+  Future<void> _openOpeningAdjustments() async {
+    final company = _company;
+    if (company == null) return;
+    final name = _companies.firstWhere((c) => c.id == company).name;
+    await Navigator.of(context).push(MaterialPageRoute(builder: (_) =>
+      OpeningAdjustmentsPage(companyId: company, companyName: name, repository: _repository)));
     if (mounted) await _load();
   }
   Future<void> _openReceivables() async {
@@ -397,6 +406,8 @@ class _AccountingPageState extends ConsumerState<AccountingPage> {
                   constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * .22),
                   child: SingleChildScrollView(child: DefaultTextStyle.merge(
                     style: const TextStyle(fontSize: 12), child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                      TextButton.icon(onPressed: _openOpeningAdjustments, icon: const Icon(Icons.balance, size: 16), label: const Text('اصلاح مانده / سوابق')),
+                      Text('اصلاح مانده طی سال: ${money('openingAdjustmentsInYear')} ریال'),
                       Text('مانده ابتدای سال: ${money('openingPayable')} ریال'),
                       Text('خرید طی سال: ${money('purchases')} ریال'),
                       Text('نقد: ${money('cashRecorded')} | چک: ${money('chequesRecorded')} ریال'),
