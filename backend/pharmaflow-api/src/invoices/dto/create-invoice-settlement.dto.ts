@@ -74,6 +74,10 @@ export class CreateInvoiceSettlementDto {
   invoiceIds: string[];
 
   @IsOptional()
+  @IsIn(['OLDEST_DUE_FIRST'])
+  allocationOrder?: 'OLDEST_DUE_FIRST';
+
+  @IsOptional()
   @ValidateNested()
   @Type(() => InvoiceSettlementChequeDto)
   cheque?: InvoiceSettlementChequeDto;
