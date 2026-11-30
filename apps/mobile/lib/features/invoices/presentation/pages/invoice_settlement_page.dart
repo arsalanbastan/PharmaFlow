@@ -308,7 +308,8 @@ class _InvoiceSettlementPageState extends ConsumerState<InvoiceSettlementPage> {
       final account = lookup.bankAccountsById.values.where((b) => b.serverUuid == bankId).firstOrNull;
       if (account?.id == null || !mounted) return;
       final latest = await ref.read(localChequeRepositoryProvider).suggestLatestChequeNumber(account!.id!);
-      if (!mounted || controller.text != original) return;
+      if (!mounted || (!identical(controller, _chequeNumberController) && !_extraCheques.any((c) => identical(c.number,controller)))) return;
+      if (controller.text != original) return;
       final currentBank = identical(controller, _chequeNumberController) ? _chequeBankAccountId :
         _extraCheques.where((c) => identical(c.number, controller)).firstOrNull?.bankId;
       if (currentBank != bankId) return;
@@ -326,22 +327,70 @@ class _InvoiceSettlementPageState extends ConsumerState<InvoiceSettlementPage> {
 
   void _addSuggestedCheque(InvoiceSettlementPreparation data) {
     final current = _units(_chequeAmountController.text) ?? BigInt.zero;
-    final target = _chequeDueDate ?? _automaticDueDate(data);
+    final target = _automaticDueDate(data);
     if (current < BigInt.from(20000) || target == null) return;
-    final c = _ExtraCheque();
-    c.bankId = _chequeBankAccountId;
+    final active = ref.read(activeChequesProvider).valueOrNull;
+    final closed = ref.read(closedChequeCommitmentsProvider).valueOrNull;
+    final settings = ref.read(appPreferencesProvider).valueOrNull;
+    if (active == null || closed == null || settings == null) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('ابتدا ظرفیت دوره‌ها را دریافت کنید.')));
+      return;
+    }
+    final existing = commitmentEligibleCheques(active, closedIds: closed).map((c) =>
+      PlannedChequeCommitment(c.dueDate,c.amountRial)).toList();
+    for (final c in _extraCheques) {
+      if (c.due != null) existing.add(PlannedChequeCommitment(c.due!.toDateTime(),_amount(c.amount).round()));
+    }
     final base = _officialDate(target);
-    final next = base.day == 25 ? Jalali(base.year,base.month,1).addMonths(1).addDays(4) : Jalali(base.year,base.month,base.day+10);
-    final half = (current ~/ BigInt.from(20000)) * BigInt.from(10000);
+    final dates = <Jalali>{base,..._alternativeDates(base)};
+    for (final d in dates.toList()) { dates.addAll(_alternativeDates(d)); }
+    final ordered = dates.where((d) => !d.toDateTime().isBefore(_chequeDate.toDateTime())).toList()
+      ..sort((a,b) => a.toDateTime().compareTo(b.toDateTime()));
+    BigInt capacity(Jalali d) {
+      final p = settlementPeriodCapacity(existing: existing, planned: [PlannedChequeCommitment(d.toDateTime(),0)], limit: settings.thresholds.red).first;
+      return BigInt.from(max(0,p.remaining))*BigInt.from(10000);
+    }
+    final targetDate = target.toDateTime();
+    Jalali? first, second;
+    BigInt? firstAmount, bestScore;
+    for (var i=0;i<ordered.length;i++) {
+      for (var j=i+1;j<ordered.length;j++) {
+        final d1=ordered[i], d2=ordered[j];
+        final delta1=d1.toDateTime().difference(targetDate).inDays;
+        final delta2=d2.toDateTime().difference(targetDate).inDays;
+        final lower = maxBigInt(BigInt.from(10000),current-capacity(d2));
+        final upper = minBigInt(current-BigInt.from(10000),capacity(d1));
+        if (lower > upper) continue;
+        final ideal = current*BigInt.from(delta2) ~/ BigInt.from(delta2-delta1);
+        final amount = minBigInt(upper,maxBigInt(lower,ideal));
+        final score = (amount*BigInt.from(delta1)+(current-amount)*BigInt.from(delta2)).abs();
+        if (bestScore == null || score < bestScore) {
+          bestScore=score; first=d1; second=d2; firstAmount=amount;
+        }
+      }
+    }
+    if (first == null || second == null || firstAmount == null) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('در دوره‌های نزدیک ظرفیت کافی برای تقسیم خودکار پیدا نشد؛ مبلغ و تاریخ را دستی تنظیم کنید.')));
+      final c = _ExtraCheque()..bankId = _chequeBankAccountId;
+      c.due = _alternativeDates(base)[1];
+      c.amount.addListener(_amountChanged);
+      setState(() { _extraCheques.add(c); _autoBalance = true; });
+      _suggestNumber(c.bankId,c.number);
+      return;
+    }
+    final c = _ExtraCheque()..bankId = _chequeBankAccountId;
+    c.due = second;
     _adjusting = true;
-    _setAmount(c.amount, half);
-    _setAmount(_chequeAmountController, current-half);
+    _setAmount(c.amount, current-firstAmount);
+    _setAmount(_chequeAmountController,firstAmount);
     _adjusting = false;
-    c.due = next;
     c.amount.addListener(_amountChanged);
-    setState(() { _extraCheques.add(c); _autoBalance = true; });
-    _suggestNumber(c.bankId, c.number);
+    setState(() { _chequeDueDate = first; _extraCheques.add(c); _autoBalance = true; });
+    _suggestNumber(c.bankId,c.number);
   }
+
+  BigInt maxBigInt(BigInt a, BigInt b) => a>b?a:b;
+  BigInt minBigInt(BigInt a, BigInt b) => a<b?a:b;
 
   void _suggestCash(InvoiceSettlementPreparation data) {
     final total = (_units(data.totalRemainingAmount) ?? BigInt.zero) - (_units(_discountController.text) ?? BigInt.zero);
