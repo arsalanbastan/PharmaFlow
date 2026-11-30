@@ -19,6 +19,7 @@ import 'package:sales_invoices_ui/sales_invoice_form.dart'
 
 import '../../../../core/auth/manager_app_auth_gate.dart';
 import '../../../../core/network/api_client.dart';
+import '../../../../core/network/financial_recovery.dart';
 
 import '../../../../shared/widgets/date_picker/pharmaflow_date_picker.dart';
 import '../../../cheques/presentation/utils/cheque_text_utils.dart';
@@ -132,7 +133,7 @@ class _SalesInvoicesPageState extends ConsumerState<SalesInvoicesPage> {
         if (!canManage) throw StateError('Manager authorization required.');
         _companySaleRequestId ??= _newRequestId();
         _companySalePayload ??= {...body,'accountingRequestId':_companySaleRequestId};
-        final result = await api.post('/sales-invoices/company',body:_companySalePayload);
+        final result = await FinancialRecovery(api).submit('/sales-invoices/company',_companySalePayload!);
         if (result is! Map<String,dynamic>) throw const ApiDecodingException('Invalid company sale response.');
         _companySalePayload = null;
         _companySaleRequestId = null;
