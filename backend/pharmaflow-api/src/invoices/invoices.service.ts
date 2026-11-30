@@ -76,6 +76,7 @@ export class InvoicesService {
         discountAllocations: {
           select: { amount: true },
         },
+        offsetAllocations: { select: { amount: true } },
         company: {
           select: {
             id: true,
@@ -136,6 +137,7 @@ export class InvoicesService {
         chequeAllocations: { where: { cheque: { deletedAt: null, AND: [{ OR: [{ clearingStatus: null }, { clearingStatus: { notIn: ['BOUNCED', 'VOIDED'] } }] }], OR: [{status: null}, {status: {notIn: ['CANCELLED', 'Cancelled', 'BOUNCED', 'VOIDED']}}] } }, select: { amount: true, cheque: {select: {chequeDate: true}} } },
         cashPaymentAllocations: { where: { cashPayment: {deletedAt: null} }, select: {amount: true, cashPayment: {select: {paymentDate: true}}} },
         discountAllocations: {select: {amount: true, createdAt: true}},
+        offsetAllocations: {select: {amount: true, offset: {select: {effectiveDate: true}}}},
       },
     });
     const purchase = fiscalPurchaseSummary(rows.map(row => ({
@@ -143,6 +145,7 @@ export class InvoicesService {
       cash: row.cashPaymentAllocations.map(a => ({amount: a.amount, date: dateString(a.cashPayment.paymentDate)})),
       cheques: row.chequeAllocations.map(a => ({amount: a.amount, date: dateString(a.cheque.chequeDate)})),
       discounts: row.discountAllocations.map(a => ({amount: a.amount, date: dateString(a.createdAt)})),
+      offsets: row.offsetAllocations.map(a => ({amount: a.amount, date: a.offset.effectiveDate.toISOString().slice(0,10)})),
     })), start, end);
     const entries = await this.prisma.companyReceivableEntry.findMany({
       where: { companyId, effectiveDate: { lt: new Date(end + 'T00:00:00Z') } },
@@ -155,9 +158,15 @@ export class InvoicesService {
       else if (entry.kind === 'RECEIVABLE') newReceivables = newReceivables.plus(entry.amount);
       else receipts = receipts.plus(entry.amount);
     }
-    const receivable = openingReceivable.plus(newReceivables).minus(receipts);
+    const offsets = await this.prisma.companyOffset.findMany({ where: { companyId, effectiveDate: { lt: new Date(end + 'T00:00:00Z') } } });
+    let offsetsInYear = new Prisma.Decimal(0);
+    for (const offset of offsets) {
+      if (offset.effectiveDate.toISOString().slice(0,10) < start) openingReceivable = openingReceivable.minus(offset.amount);
+      else offsetsInYear = offsetsInYear.plus(offset.amount);
+    }
+    const receivable = openingReceivable.plus(newReceivables).minus(receipts).minus(offsetsInYear);
     return { ...purchase, openingReceivable: openingReceivable.toString(), newReceivables: newReceivables.toString(),
-      receipts: receipts.toString(), receivable: receivable.toString(),
+      receipts: receipts.toString(), receivableOffsets: offsetsInYear.toString(), receivable: receivable.toString(),
       recordedNetPayable: new Prisma.Decimal(purchase.closingPayable).minus(receivable).toString(),
       receivableBasis: 'EXPLICIT_LEDGER_ONLY', receivableEntryCount: entries.length };
   }
@@ -258,6 +267,7 @@ export class InvoicesService {
           bankAccount: { select: { bankName: true, accountTitle: true } }, attachments,
         } } } },
         discountAllocations: { select: { id: true, amount: true, createdAt: true, description: true } },
+        offsetAllocations: { select: { id: true, amount: true, offset: true } },
       },
     });
     if (!invoice) throw new NotFoundException('Invoice not found.');
@@ -278,6 +288,7 @@ export class InvoicesService {
           active: a.cashPayment.deletedAt == null, deleted: a.cashPayment.deletedAt != null,
           description: a.cashPayment.description, bank: a.cashPayment.bankAccount, attachments: a.cashPayment.attachments,
         })),
+        ...invoice.offsetAllocations.map(a => ({ id: a.id, type: 'OFFSET', amount: a.amount.toString(), date: a.offset.effectiveDate, createdAt: a.offset.createdAt, paymentId: a.offset.id, reference: a.offset.reference, description: a.offset.description, active: true, attachments: [] })),
         ...invoice.discountAllocations.map(a => ({
           id: a.id, type: 'DISCOUNT', amount: a.amount.toString(), date: a.createdAt, createdAt: a.createdAt,
           active: true, description: a.description, attachments: [],
@@ -325,6 +336,7 @@ export class InvoicesService {
         discountAllocations: {
           select: { amount: true },
         },
+        offsetAllocations: { select: { amount: true } },
       },
     });
 
@@ -841,6 +853,7 @@ export class InvoicesService {
     chequeAllocations: Array<{ amount: Prisma.Decimal }>;
     cashPaymentAllocations: Array<{ amount: Prisma.Decimal }>;
     discountAllocations: Array<{ amount: Prisma.Decimal }>;
+    offsetAllocations?: Array<{ amount: Prisma.Decimal }>;
   }) {
     const payable = new Prisma.Decimal(invoice.factorPayablePrice ?? 0);
     const paid = [
@@ -854,7 +867,8 @@ export class InvoicesService {
       (sum, allocation) => sum.plus(new Prisma.Decimal(allocation.amount)),
       new Prisma.Decimal(0),
     );
-    const settled = paid.plus(discount);
+    const offset = (invoice.offsetAllocations ?? []).reduce((sum, a) => sum.plus(a.amount), new Prisma.Decimal(0));
+    const settled = paid.plus(discount).plus(offset);
     const rawRemaining = payable.minus(settled);
     const remaining = rawRemaining.gt(0) ? rawRemaining : new Prisma.Decimal(0);
     const paymentStatus = settled.lte(0)
@@ -866,6 +880,7 @@ export class InvoicesService {
     return {
       paidAmount: paid.toString(),
       discountAmount: discount.toString(),
+      offsetAmount: offset.toString(),
       settledAmount: settled.toString(),
       remainingAmount: remaining.toString(),
       paymentStatus,
@@ -916,6 +931,7 @@ export class InvoicesService {
         select: { amount: true },
       },
       discountAllocations: { select: { amount: true } },
+      offsetAllocations: { select: { amount: true } },
     } satisfies Prisma.ArsenInvoiceSelect;
   }
 
@@ -929,6 +945,7 @@ export class InvoicesService {
       chequeAllocations: Array<{ amount: Prisma.Decimal }>;
       cashPaymentAllocations: Array<{ amount: Prisma.Decimal }>;
       discountAllocations: Array<{ amount: Prisma.Decimal }>;
+    offsetAllocations?: Array<{ amount: Prisma.Decimal }>;
     },
   >(invoiceIds: string[], rows: T[]): T[] {
     if (rows.length !== invoiceIds.length) {
