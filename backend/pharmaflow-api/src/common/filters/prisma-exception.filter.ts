@@ -36,6 +36,16 @@ export class PrismaExceptionFilter
       );
     }
 
+    if (['P2004','P2010'].includes(exception.code) &&
+        /Allocated (cheque|cash payment) (cannot be deleted|financial fields are protected)/i.test(exception.message + ' ' + JSON.stringify(exception.meta ?? {}))) {
+      response.status(409).json({
+        statusCode: 409,
+        code: 'ACCOUNTING_PAYMENT_PROTECTED',
+        message: 'این پرداخت به فاکتور تخصیص یافته است؛ تغییر مشخصات مالی یا حذف مستقیم مجاز نیست.',
+      });
+      return;
+    }
+
     if (exception.code === 'P2002') {
       throw new ConflictException(
         'اطلاعات تکراری است',
