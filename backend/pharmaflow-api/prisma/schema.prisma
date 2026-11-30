@@ -36,6 +36,7 @@ model Company {
   cashPayments           CashPayment[]
   arsenCompanyMappings   ArsenCompanyMapping[]
   arsenInvoices           ArsenInvoice[]
+  openingAdjustments      CompanyOpeningAdjustment[]
   receivableEntries       CompanyReceivableEntry[]
   offsets                 CompanyOffset[]
   salesInvoices           SalesInvoice[]
@@ -831,4 +832,16 @@ model InvoiceOffsetAllocation {
   @@unique([invoiceId, offsetId])
   @@index([offsetId])
   @@map("invoice_offset_allocations")
+}
+
+model CompanyOpeningAdjustment {
+  id String @id @db.Uuid
+  companyId String @db.Uuid
+  effectiveDate DateTime @db.Date
+  amount Decimal @db.Decimal(20,4)
+  reason String
+  createdAt DateTime @default(now())
+  company Company @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  @@index([companyId, effectiveDate])
+  @@map("company_opening_adjustments")
 }
