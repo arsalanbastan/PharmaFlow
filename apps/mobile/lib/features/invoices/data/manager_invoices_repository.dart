@@ -49,6 +49,16 @@ class ManagerInvoicesRepository {
     return payload;
   }
 
+  Future<List<Map<String,dynamic>>> receivableEntries(String companyId) async {
+    final payload = await _apiClient.get('${ApiConstants.invoicesEndpoint}/accounting/companies/$companyId/receivables');
+    if (payload is! List) throw const ApiDecodingException('Invalid receivable ledger.');
+    return payload.map((row) => Map<String,dynamic>.from(row as Map)).toList();
+  }
+
+  Future<void> createReceivableEntry(String companyId, Map<String,dynamic> entry) async {
+    await _apiClient.post('${ApiConstants.invoicesEndpoint}/accounting/companies/$companyId/receivables', body: entry);
+  }
+
   Future<List<ManagerInvoiceCompany>> accountingCompanies() async {
     final payload = await _apiClient.get('${ApiConstants.invoicesEndpoint}/accounting/companies');
     if (payload is! List) throw const ApiDecodingException('Invalid accounting companies.');
