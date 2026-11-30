@@ -51,6 +51,16 @@ class ManagerInvoicesRepository {
     return payload;
   }
 
+  Future<List<Map<String,dynamic>>> openingAdjustments(String companyId) async {
+    final payload = await _apiClient.get('${ApiConstants.invoicesEndpoint}/accounting/companies/$companyId/opening-adjustments');
+    if (payload is! List) throw const ApiDecodingException('Invalid opening adjustment ledger.');
+    return payload.map((row) => Map<String,dynamic>.from(row as Map)).toList();
+  }
+
+  Future<void> createOpeningAdjustment(String companyId, Map<String,dynamic> entry) async {
+    await recovery.submit('${ApiConstants.invoicesEndpoint}/accounting/companies/$companyId/opening-adjustments', entry);
+  }
+
   Future<void> createCompanyOffset(String companyId, Map<String,dynamic> entry) async {
     await recovery.submit('${ApiConstants.invoicesEndpoint}/accounting/companies/$companyId/offsets', entry);
   }
