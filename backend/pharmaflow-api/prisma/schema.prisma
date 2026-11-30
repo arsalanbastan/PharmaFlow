@@ -36,6 +36,7 @@ model Company {
   cashPayments           CashPayment[]
   arsenCompanyMappings   ArsenCompanyMapping[]
   arsenInvoices           ArsenInvoice[]
+  receivableEntries       CompanyReceivableEntry[]
 
   @@map("companies")
 }
@@ -776,4 +777,22 @@ model InvoiceSettlementRequest {
   createdAt DateTime @default(now())
 
   @@map("invoice_settlement_requests")
+}
+
+
+// Explicitly verified receivable movements; never inferred from buyer names.
+model CompanyReceivableEntry {
+  id String @id @db.Uuid
+  companyId String @db.Uuid
+  kind String
+  amount Decimal @db.Decimal(20, 4)
+  effectiveDate DateTime @db.Date
+  reference String
+  description String
+  createdAt DateTime @default(now())
+  company Company @relation(fields: [companyId], references: [id], onDelete: Restrict)
+
+  @@unique([companyId, kind, reference])
+  @@index([companyId, effectiveDate])
+  @@map("company_receivable_entries")
 }
