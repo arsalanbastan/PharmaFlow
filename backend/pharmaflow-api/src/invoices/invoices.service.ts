@@ -172,11 +172,20 @@ export class InvoicesService {
       for (const d of row.discountAllocations) if (dateString(d.createdAt)<start) openingDiscount=openingDiscount.plus(d.amount);
       for (const o of row.offsetAllocations) if (o.offset.effectiveDate.toISOString().slice(0,10)<start) openingOffset=openingOffset.plus(o.amount);
     }
-    const openingRecorded=grossOpening.minus(sum(before)).minus(openingDiscount).minus(openingOffset);
+    const adjustments = await this.prisma.companyOpeningAdjustment.findMany({
+      where:{companyId,effectiveDate:{lt:new Date(end+'T00:00:00Z')}},
+      orderBy:[{effectiveDate:'asc'},{createdAt:'asc'}],
+    });
+    let adjustmentsBefore=zero(), adjustmentsInYear=zero();
+    for(const a of adjustments) {
+      if(a.effectiveDate.toISOString().slice(0,10)<start) adjustmentsBefore=adjustmentsBefore.plus(a.amount);
+      else adjustmentsInYear=adjustmentsInYear.plus(a.amount);
+    }
+    const openingRecorded=grossOpening.minus(sum(before)).minus(openingDiscount).minus(openingOffset).plus(adjustmentsBefore);
     const cashRecorded=sum(during.filter(p=>p.kind==='CASH'));
     const chequesRecorded=sum(during.filter(p=>p.kind==='CHEQUE'));
     const closingRecorded=openingRecorded.plus(purchase.purchases).minus(cashRecorded).minus(chequesRecorded)
-      .minus(purchase.discountsAllocated).minus(purchase.offsetsAllocated);
+      .minus(purchase.discountsAllocated).minus(purchase.offsetsAllocated).plus(adjustmentsInYear);
     const unallocated=payments.filter(p=>p.date<end).reduce((a,p)=>{
       const free=p.amount.minus(p.allocations.reduce((b,x)=>b.plus(x.amount),zero()));
       return free.gt(0)?a.plus(free):a;
@@ -200,10 +209,48 @@ export class InvoicesService {
       else offsetsInYear = offsetsInYear.plus(offset.amount);
     }
     const receivable = openingReceivable.plus(newReceivables).minus(receipts).minus(offsetsInYear);
-    return { ...purchase, openingPayable: openingRecorded.toString(), closingPayable: closingRecorded.toString(), cashRecorded: cashRecorded.toString(), chequesRecorded: chequesRecorded.toString(), unallocatedPayments: unallocated.toString(), latestPaymentDate: latestRecorded, basis: 'RECORDED_COMPANY_PAYMENTS', openingReceivable: openingReceivable.toString(), newReceivables: newReceivables.toString(),
+    return { ...purchase, openingAdjustmentsBefore: adjustmentsBefore.toString(), openingAdjustmentsInYear: adjustmentsInYear.toString(), openingPayable: openingRecorded.toString(), closingPayable: closingRecorded.toString(), cashRecorded: cashRecorded.toString(), chequesRecorded: chequesRecorded.toString(), unallocatedPayments: unallocated.toString(), latestPaymentDate: latestRecorded, basis: 'RECORDED_COMPANY_PAYMENTS', openingReceivable: openingReceivable.toString(), newReceivables: newReceivables.toString(),
       receipts: receipts.toString(), receivableOffsets: offsetsInYear.toString(), receivable: receivable.toString(),
       recordedNetPayable: closingRecorded.minus(receivable).toString(),
       receivableBasis: 'EXPLICIT_LEDGER_ONLY', receivableEntryCount: entries.length };
+  }
+
+  async listOpeningAdjustments(companyId:string) {
+    if(!UUID_PATTERN.test(companyId)) throw new BadRequestException('Invalid company.');
+    return (await this.prisma.companyOpeningAdjustment.findMany({where:{companyId},
+      orderBy:[{effectiveDate:'desc'},{createdAt:'desc'}]})).map(a=>({...a,amount:a.amount.toString()}));
+  }
+
+  async createOpeningAdjustment(companyId:string, body:{id:string;effectiveDate:string;amount:string;reason:string}) {
+    if(!UUID_PATTERN.test(companyId) || typeof body?.id!=='string' || !UUID_PATTERN.test(body.id) ||
+      typeof body.amount!=='string' || !/^-?\d{1,16}(?:\.\d{1,4})?$/.test(body.amount) ||
+      typeof body.reason!=='string' || !body.reason.trim() || body.reason.length>1000 ||
+      typeof body.effectiveDate!=='string' || !/^\d{4}-\d{2}-\d{2}$/.test(body.effectiveDate))
+      throw new BadRequestException('Invalid opening adjustment.');
+    const amount=new Prisma.Decimal(body.amount);
+    const date=new Date(body.effectiveDate+'T00:00:00Z');
+    if(amount.isZero() || !Number.isFinite(date.getTime()) || date.toISOString().slice(0,10)!==body.effectiveDate)
+      throw new BadRequestException('Invalid amount or date.');
+    const today=new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Tehran',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
+    const replay=async()=>{
+      const row=await this.prisma.companyOpeningAdjustment.findUnique({where:{id:body.id}});
+      if(!row)return null;
+      if(row.companyId!==companyId || !row.amount.equals(amount) || row.effectiveDate.getTime()!==date.getTime() || row.reason!==body.reason.trim())
+        throw new ConflictException('Adjustment ID already used with different data.');
+      return {...row,amount:row.amount.toString()};
+    };
+    const previous=await replay(); if(previous)return previous;
+    if(body.effectiveDate>today)throw new BadRequestException('Future adjustment not permitted.');
+    try{
+      return await this.prisma.$transaction(async tx=>{
+        const company=await tx.company.findFirst({where:{id:companyId,deletedAt:null,archivedAt:null}});
+        if(!company)throw new NotFoundException('Company not found.');
+        const row=await tx.companyOpeningAdjustment.create({data:{id:body.id,companyId,effectiveDate:date,amount,reason:body.reason.trim()}});
+        await this.auditLog.record({action:'CREATE_COMPANY_OPENING_ADJUSTMENT',entityType:'COMPANY_OPENING_ADJUSTMENT',entityId:row.id,
+          after:{companyId,amount:amount.toString(),effectiveDate:body.effectiveDate,reason:row.reason}},tx);
+        return {...row,amount:row.amount.toString()};
+      },{isolationLevel:Prisma.TransactionIsolationLevel.Serializable});
+    }catch(error){const committed=await replay();if(committed)return committed;throw error;}
   }
 
   async createCompanyOffset(companyId: string, body: { id: string; invoiceIds: string[]; amount: string; effectiveDate: string; reference: string; description: string }) {
