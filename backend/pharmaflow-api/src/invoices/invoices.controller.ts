@@ -64,6 +64,11 @@ export class InvoicesController {
     return this.invoices.accountingSummary(companyId ?? '', year ?? '');
   }
 
+  @Get('accounting/closed-cheque-commitments')
+  closedChequeCommitments() {
+    return this.invoices.closedChequeCommitments();
+  }
+
   @Get('accounting/companies')
   accountingCompanies() {
     return this.invoices.accountingCompanies();
