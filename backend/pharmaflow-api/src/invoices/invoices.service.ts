@@ -138,12 +138,64 @@ export class InvoicesService {
         discountAllocations: {select: {amount: true, createdAt: true}},
       },
     });
-    return fiscalPurchaseSummary(rows.map(row => ({
+    const purchase = fiscalPurchaseSummary(rows.map(row => ({
       ...row,
       cash: row.cashPaymentAllocations.map(a => ({amount: a.amount, date: dateString(a.cashPayment.paymentDate)})),
       cheques: row.chequeAllocations.map(a => ({amount: a.amount, date: dateString(a.cheque.chequeDate)})),
       discounts: row.discountAllocations.map(a => ({amount: a.amount, date: dateString(a.createdAt)})),
     })), start, end);
+    const entries = await this.prisma.companyReceivableEntry.findMany({
+      where: { companyId, effectiveDate: { lt: new Date(end + 'T00:00:00Z') } },
+      orderBy: [{ effectiveDate: 'asc' }, { createdAt: 'asc' }],
+    });
+    let openingReceivable = new Prisma.Decimal(0), newReceivables = new Prisma.Decimal(0), receipts = new Prisma.Decimal(0);
+    for (const entry of entries) {
+      const signed = entry.kind === 'RECEIVABLE' ? entry.amount : entry.amount.negated();
+      if (entry.effectiveDate.toISOString().slice(0,10) < start) openingReceivable = openingReceivable.plus(signed);
+      else if (entry.kind === 'RECEIVABLE') newReceivables = newReceivables.plus(entry.amount);
+      else receipts = receipts.plus(entry.amount);
+    }
+    const receivable = openingReceivable.plus(newReceivables).minus(receipts);
+    return { ...purchase, openingReceivable: openingReceivable.toString(), newReceivables: newReceivables.toString(),
+      receipts: receipts.toString(), receivable: receivable.toString(),
+      recordedNetPayable: new Prisma.Decimal(purchase.closingPayable).minus(receivable).toString(),
+      receivableBasis: 'EXPLICIT_LEDGER_ONLY', receivableEntryCount: entries.length };
+  }
+
+  async listReceivableEntries(companyId: string) {
+    if (!UUID_PATTERN.test(companyId)) throw new BadRequestException('Invalid company id.');
+    return this.prisma.companyReceivableEntry.findMany({ where: { companyId },
+      orderBy: [{ effectiveDate: 'desc' }, { createdAt: 'desc' }] });
+  }
+
+  async createReceivableEntry(companyId: string, body: { id: string; kind: string; amount: string; effectiveDate: string; reference: string; description: string }) {
+    if (!UUID_PATTERN.test(companyId) || !body || !UUID_PATTERN.test(body.id ?? '') ||
+      !['RECEIVABLE','RECEIPT'].includes(body.kind) || typeof body.amount !== 'string' ||
+      !/^\d{1,16}(\.\d{1,4})?$/.test(body.amount) ||
+      typeof body.reference !== 'string' || !body.reference.trim() || body.reference.length > 200 ||
+      typeof body.description !== 'string' || !body.description.trim() || body.description.length > 1000)
+      throw new BadRequestException('Invalid receivable entry.');
+    const iso = sourceDateToIso(body.effectiveDate);
+    const amount = new Prisma.Decimal(body.amount);
+    if (!iso || amount.lte(0)) throw new BadRequestException('Invalid date or amount.');
+    const effectiveDate = new Date(iso + 'T00:00:00Z');
+    const data = { id: body.id, companyId, kind: body.kind, amount, effectiveDate,
+      reference: body.reference.trim(), description: body.description.trim() };
+    return this.prisma.$transaction(async tx => {
+      const existing = await tx.companyReceivableEntry.findUnique({ where: { id: data.id } });
+      if (existing) {
+        if (existing.companyId !== companyId || existing.kind !== data.kind || !existing.amount.equals(amount) ||
+          existing.effectiveDate.getTime() !== effectiveDate.getTime() || existing.reference !== data.reference ||
+          existing.description !== data.description) throw new ConflictException('Request ID reused with different information.');
+        return existing;
+      }
+      const company = await tx.company.findFirst({ where: { id: companyId, deletedAt: null } });
+      if (!company) throw new NotFoundException('Company not found.');
+      const entry = await tx.companyReceivableEntry.create({ data });
+      await this.auditLog.record({ action: 'CREATE_COMPANY_RECEIVABLE_ENTRY', entityType: 'COMPANY_RECEIVABLE_ENTRY',
+        entityId: entry.id, after: entry }, tx);
+      return entry;
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
   }
 
   async closedChequeCommitments() {
@@ -159,13 +211,7 @@ export class InvoicesService {
   }
 
   async accountingCompanies() {
-    const rows = await this.prisma.arsenInvoice.findMany({
-      where: { isDeletedInArsen: false },
-      distinct: ['companyId'],
-      select: { company: { select: { id: true, name: true } } },
-      orderBy: { companyId: 'asc' },
-    });
-    return rows.map(row => row.company);
+    return this.prisma.company.findMany({ where: { deletedAt: null }, select: { id: true, name: true }, orderBy: { name: 'asc' } });
   }
 
   async updateChequeClearing(invoiceId: string, chequeId: string, status: string, reason: string, expectedStatus: string | null) {
