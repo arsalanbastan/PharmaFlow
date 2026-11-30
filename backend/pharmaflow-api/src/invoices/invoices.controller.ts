@@ -97,6 +97,12 @@ export class InvoicesController {
     return this.invoices.updateChequeClearing(id, chequeId, body?.status, body?.reason, body?.expectedStatus ?? null);
   }
 
+  @Patch(':id/allocations/:allocationId/release')
+  releaseAllocation(@Param('id') id: string, @Param('allocationId') allocationId: string,
+    @Body() body: {kind: string; expectedAmount: string; expectedUpdatedAt: string; reason: string}) {
+    return this.invoices.releasePaymentAllocation(id, allocationId, body);
+  }
+
   @Get(':id/settlement-history')
   settlementHistory(@Param('id') id: string) {
     return this.invoices.settlementHistory(id);
