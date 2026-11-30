@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 
-enum AppShellDestination { home, orders, reports, menu }
+enum AppShellDestination { home, orders, accounting, reports, menu }
 
 class AppBottomNavigation extends StatelessWidget {
   const AppBottomNavigation({
@@ -39,6 +39,11 @@ class AppBottomNavigation extends StatelessWidget {
               icon: Icon(Icons.shopping_cart_outlined),
               selectedIcon: Icon(Icons.shopping_cart),
               label: 'سفارشات',
+            ),
+            NavigationDestination(
+              icon: Icon(Icons.calculate_outlined),
+              selectedIcon: Icon(Icons.calculate),
+              label: 'حسابداری',
             ),
             NavigationDestination(
               icon: Icon(Icons.bar_chart_outlined),
