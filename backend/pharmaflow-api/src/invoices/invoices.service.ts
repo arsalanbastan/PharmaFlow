@@ -15,6 +15,7 @@ import {
 import { CreateInvoiceSettlementDto } from './dto/create-invoice-settlement.dto';
 import { invoiceDueDate } from './invoice-due-date';
 import { weightedMaturity } from './settlement-maturity';
+import { manualAllocation, proportionalAllocation } from './settlement-allocation';
 
 type InvoiceListFilters = {
   q?: string;
@@ -360,6 +361,29 @@ export class InvoicesService {
           );
         }
 
+        const initialBalances = new Map(remainingByInvoice);
+        const toUnits = (amount: Prisma.Decimal) => BigInt(amount.times(10000).toFixed(0));
+        const fromUnits = (amount: bigint) => new Prisma.Decimal(amount.toString()).div(10000);
+        const allocationBalances = invoices.map(invoice => ({ id: invoice.id, balance: toUnits(remainingByInvoice.get(invoice.id)!) }));
+        if (dto.manualAllocations != null && dto.allocationOrder !== 'MANUAL') {
+          throw new BadRequestException('Manual allocations require MANUAL strategy.');
+        }
+        try {
+          const plan = dto.allocationOrder === 'PROPORTIONAL'
+            ? proportionalAllocation(allocationBalances, toUnits(requestedTotal))
+            : dto.allocationOrder === 'MANUAL'
+              ? manualAllocation(allocationBalances, toUnits(requestedTotal), (dto.manualAllocations ?? []).map(row => ({
+                  id: row.invoiceId, amount: toUnits(new Prisma.Decimal(row.amount)),
+                })))
+              : null;
+          if (plan != null) {
+            for (const invoice of invoices) remainingByInvoice.set(invoice.id, fromUnits(plan.get(invoice.id) ?? 0n));
+          }
+        } catch {
+          throw new BadRequestException('Invalid settlement allocation amounts.');
+        }
+        const allocatedBalances = new Map(remainingByInvoice);
+
         await this.validateSettlementBankAccounts(tx, dto);
 
         const chequeIds: string[] = [];
@@ -457,9 +481,9 @@ export class InvoicesService {
           cashAmount: cashAmount.toString(),
           discountAmount: discountAmount.toString(),
           settledAmount: requestedTotal.toString(),
-          remainingAmount: [...remainingByInvoice.values()]
-            .reduce((sum, amount) => sum.plus(amount), new Prisma.Decimal(0))
-            .toString(),
+          allocationOrder: dto.allocationOrder ?? null,
+          invoiceBalances: invoices.map(invoice => ({ invoiceId: invoice.id, remainingAmount: initialBalances.get(invoice.id)!.minus(allocatedBalances.get(invoice.id)!.minus(remainingByInvoice.get(invoice.id)!)).toString() })),
+          remainingAmount: totalRemaining.minus(requestedTotal).toString(),
         };
 
         await this.auditLog.record(
