@@ -38,6 +38,7 @@ model Company {
   arsenInvoices           ArsenInvoice[]
   receivableEntries       CompanyReceivableEntry[]
   offsets                 CompanyOffset[]
+  salesInvoices           SalesInvoice[]
 
   @@map("companies")
 }
@@ -247,6 +248,9 @@ model SalesInvoice {
   invoiceType String @default("LEGACY")
   serviceTariff Decimal @default(0) @db.Decimal(20, 4)
 
+  buyerCompanyId String? @db.Uuid
+  buyerCompany Company? @relation(fields: [buyerCompanyId], references: [id], onDelete: Restrict)
+  settlementMode String @default("UNSPECIFIED")
   buyerName String
   buyerNationalId String?
   buyerPhone String?
