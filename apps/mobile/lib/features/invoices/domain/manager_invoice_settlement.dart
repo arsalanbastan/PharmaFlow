@@ -72,6 +72,21 @@ class InvoiceSettlementItem {
   }
 }
 
+class ExistingSettlementPayment {
+  const ExistingSettlementPayment({required this.paymentId, required this.kind,
+    required this.amount, required this.available, required this.date,
+    this.reference, this.dueDate});
+  final String paymentId, kind, amount, available, date;
+  final String? reference, dueDate;
+
+  factory ExistingSettlementPayment.fromJson(Map<String,dynamic> json) =>
+    ExistingSettlementPayment(paymentId: _requiredText(json['paymentId'],'paymentId'),
+      kind: _requiredText(json['kind'],'kind'), amount: _requiredDecimal(json['amount'],'amount'),
+      available: _requiredDecimal(json['available'],'available'),
+      date: _requiredText(json['date'],'date'), reference: _optionalText(json['reference']),
+      dueDate: _optionalText(json['dueDate']));
+}
+
 class InvoiceSettlementPreparation {
   const InvoiceSettlementPreparation({
     required this.company,
@@ -79,6 +94,7 @@ class InvoiceSettlementPreparation {
     required this.totalRemainingAmount,
     required this.bankAccounts,
     this.weightedDueDate,
+    this.existingPayments = const [],
   });
 
   final ManagerInvoiceCompany company;
@@ -86,6 +102,7 @@ class InvoiceSettlementPreparation {
   final String totalRemainingAmount;
   final List<InvoiceSettlementBankAccount> bankAccounts;
   final String? weightedDueDate;
+  final List<ExistingSettlementPayment> existingPayments;
 
   factory InvoiceSettlementPreparation.fromJson(Map<String, dynamic> json) {
     final rawCompany = json['company'];
@@ -101,6 +118,7 @@ class InvoiceSettlementPreparation {
     return InvoiceSettlementPreparation(
       company: ManagerInvoiceCompany.fromJson(rawCompany),
       weightedDueDate: _optionalText(json['weightedDueDate']),
+      existingPayments: (json['existingPayments'] as List? ?? []).map((p) => ExistingSettlementPayment.fromJson(p as Map<String,dynamic>)).toList(growable:false),
       invoices: rawInvoices
           .map(
             (raw) =>
