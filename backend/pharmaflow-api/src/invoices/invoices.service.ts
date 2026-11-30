@@ -66,7 +66,7 @@ export class InvoicesService {
         itemCount: true,
         isDeletedInArsen: true,
         chequeAllocations: {
-          where: { cheque: { deletedAt: null, OR: [{ status: null }, { status: { notIn: ['CANCELLED', 'BOUNCED', 'VOIDED'] } }] } },
+          where: { cheque: { deletedAt: null, AND: [{ OR: [{ clearingStatus: null }, { clearingStatus: { notIn: ['BOUNCED', 'VOIDED'] } }] }], OR: [{ status: null }, { status: { notIn: ['CANCELLED', 'Cancelled', 'BOUNCED', 'VOIDED'] } }] } },
           select: { amount: true },
         },
         cashPaymentAllocations: {
@@ -133,7 +133,7 @@ export class InvoicesService {
       where: { companyId, isDeletedInArsen: false },
       select: {
         id: true, invoiceDate: true, factorDocType: true, factorPayablePrice: true,
-        chequeAllocations: { where: { cheque: { deletedAt: null, OR: [{status: null}, {status: {notIn: ['CANCELLED', 'BOUNCED', 'VOIDED']}}] } }, select: { amount: true, cheque: {select: {chequeDate: true}} } },
+        chequeAllocations: { where: { cheque: { deletedAt: null, AND: [{ OR: [{ clearingStatus: null }, { clearingStatus: { notIn: ['BOUNCED', 'VOIDED'] } }] }], OR: [{status: null}, {status: {notIn: ['CANCELLED', 'Cancelled', 'BOUNCED', 'VOIDED']}}] } }, select: { amount: true, cheque: {select: {chequeDate: true}} } },
         cashPaymentAllocations: { where: { cashPayment: {deletedAt: null} }, select: {amount: true, cashPayment: {select: {paymentDate: true}}} },
         discountAllocations: {select: {amount: true, createdAt: true}},
       },
@@ -156,6 +156,33 @@ export class InvoicesService {
     return rows.map(row => row.company);
   }
 
+  async updateChequeClearing(invoiceId: string, chequeId: string, status: string, reason: string, expectedStatus: string | null) {
+    if (!UUID_PATTERN.test(invoiceId) || !UUID_PATTERN.test(chequeId) ||
+        !['CLEARED','BOUNCED','VOIDED'].includes(status) || typeof reason !== 'string' ||
+        !reason.trim() || reason.length > 1000) throw new BadRequestException('Invalid cheque clearing request.');
+    return this.prisma.$transaction(async tx => {
+      const allocation = await tx.chequeInvoiceAllocation.findUnique({
+        where: { invoiceId_chequeId: { invoiceId, chequeId } },
+      });
+      if (!allocation) throw new NotFoundException('Cheque allocation not found.');
+      const previous = await tx.cheque.findUnique({ where: { id: chequeId } });
+      if (!previous || previous.deletedAt || ['CANCELLED','Cancelled','BOUNCED','VOIDED'].includes(previous.status ?? '')) {
+        throw new ConflictException('Cheque is no longer active.');
+      }
+      if (previous.clearingStatus === status) return { status, updatedAt: previous.clearingUpdatedAt };
+      if (previous.clearingStatus !== expectedStatus) throw new ConflictException('Cheque status changed; reload history.');
+      if (previous.clearingStatus && ['BOUNCED','VOIDED'].includes(previous.clearingStatus)) {
+        throw new ConflictException('Reversed cheque cannot be reinstated automatically.');
+      }
+      if (previous.clearingStatus === 'CLEARED') throw new ConflictException('Cleared cheque requires a separate correction process.');
+      const updated = await tx.cheque.update({ where: { id: chequeId }, data: { clearingStatus: status, clearingUpdatedAt: new Date() } });
+      await this.auditLog.record({ action: 'UPDATE_CHEQUE_CLEARING', entityType: 'CHEQUE', entityId: chequeId,
+        before: { clearingStatus: previous.clearingStatus },
+        after: { clearingStatus: status, reason: reason.trim(), invoiceId, clearingUpdatedAt: updated.clearingUpdatedAt } }, tx);
+      return { status, updatedAt: updated.clearingUpdatedAt };
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+  }
+
   async settlementHistory(id: string) {
     if (!UUID_PATTERN.test(id)) throw new BadRequestException('Invalid invoice id.');
     const attachments = { where: { deletedAt: null }, select: { id: true, fileName: true, mimeType: true, fileSize: true } } as const;
@@ -164,7 +191,7 @@ export class InvoicesService {
       select: {
         id: true,
         chequeAllocations: { select: { id: true, amount: true, createdAt: true, cheque: { select: {
-          id: true, chequeNumber: true, chequeDate: true, dueDate: true, status: true, deletedAt: true,
+          id: true, chequeNumber: true, chequeDate: true, dueDate: true, status: true, clearingStatus: true, clearingUpdatedAt: true, deletedAt: true,
           isRegisteredInSayad: true, amount: true, description: true,
           bankAccount: { select: { bankName: true, accountTitle: true } }, attachments,
         } } } },
@@ -181,9 +208,9 @@ export class InvoicesService {
         ...invoice.chequeAllocations.map(a => ({
           id: a.id, type: 'CHEQUE', amount: a.amount.toString(), date: a.cheque.chequeDate,
           createdAt: a.createdAt, paymentId: a.cheque.id, paymentAmount: a.cheque.amount.toString(),
-          reference: a.cheque.chequeNumber, dueDate: a.cheque.dueDate, status: a.cheque.status,
+          reference: a.cheque.chequeNumber, dueDate: a.cheque.dueDate, status: a.cheque.status, clearingStatus: a.cheque.clearingStatus, clearingUpdatedAt: a.cheque.clearingUpdatedAt,
           isRegisteredInSayad: a.cheque.isRegisteredInSayad,
-          active: a.cheque.deletedAt == null && !['CANCELLED', 'BOUNCED', 'VOIDED'].includes(a.cheque.status ?? ''),
+          active: a.cheque.deletedAt == null && !['CANCELLED', 'Cancelled', 'BOUNCED', 'VOIDED'].includes(a.cheque.status ?? '') && !['BOUNCED','VOIDED'].includes(a.cheque.clearingStatus ?? ''),
           deleted: a.cheque.deletedAt != null, description: a.cheque.description, bank: a.cheque.bankAccount, attachments: a.cheque.attachments,
         })),
         ...invoice.cashPaymentAllocations.map(a => ({
@@ -230,7 +257,7 @@ export class InvoicesService {
           ],
         },
         chequeAllocations: {
-          where: { cheque: { deletedAt: null, OR: [{ status: null }, { status: { notIn: ['CANCELLED', 'BOUNCED', 'VOIDED'] } }] } },
+          where: { cheque: { deletedAt: null, AND: [{ OR: [{ clearingStatus: null }, { clearingStatus: { notIn: ['BOUNCED', 'VOIDED'] } }] }], OR: [{ status: null }, { status: { notIn: ['CANCELLED', 'Cancelled', 'BOUNCED', 'VOIDED'] } }] } },
           select: { amount: true },
         },
         cashPaymentAllocations: {
@@ -823,7 +850,7 @@ export class InvoicesService {
       isDeletedInArsen: true,
       company: { select: { id: true, name: true } },
       chequeAllocations: {
-        where: { cheque: { deletedAt: null, OR: [{ status: null }, { status: { notIn: ['CANCELLED', 'BOUNCED', 'VOIDED'] } }] } },
+        where: { cheque: { deletedAt: null, AND: [{ OR: [{ clearingStatus: null }, { clearingStatus: { notIn: ['BOUNCED', 'VOIDED'] } }] }], OR: [{ status: null }, { status: { notIn: ['CANCELLED', 'Cancelled', 'BOUNCED', 'VOIDED'] } }] } },
         select: { amount: true },
       },
       cashPaymentAllocations: {
