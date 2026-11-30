@@ -49,6 +49,9 @@ class _InvoiceSettlementPageState extends ConsumerState<InvoiceSettlementPage> {
   late Future<InvoiceSettlementPreparation> _preparation;
   bool _useCheque = false;
   bool _useCash = false;
+  final _oldPayments = <String, BigInt>{};
+  String _paymentKey(ExistingSettlementPayment p) => '${p.kind}:${p.paymentId}';
+  BigInt get _oldTotal => _oldPayments.values.fold<BigInt>(BigInt.zero, (a,b) => a+b);
   bool _showCombined = false;
   bool _autoBalance = true;
   bool _adjusting = false;
@@ -178,12 +181,12 @@ class _InvoiceSettlementPageState extends ConsumerState<InvoiceSettlementPage> {
     final discount = _discountController.text.trim().isEmpty ? BigInt.zero : _units(_discountController.text);
     final total = _units(data.totalRemainingAmount);
     if (cash == null || discount == null || total == null ||
-        cheque <= BigInt.zero || cash + cheque + discount > total) return null;
+        cheque <= BigInt.zero || cash + cheque + discount + _oldTotal > total) return null;
     // Match server allocation: cash and cheque settle the oldest maturities first;
     // discounts consume the remaining selected balance, without a cash time value.
-    final plan = _allocationPlan(data, cash + cheque + discount);
+    final plan = _allocationPlan(data, cash + cheque + discount + _oldTotal);
     if (plan == null) return null;
-    var payable = cash + cheque;
+    var payable = cash + cheque + _oldTotal;
     var moment = BigInt.zero;
     final invoices = [...data.invoices]..sort((a, b) {
       if (_allocationOrder != 'OLDEST_DUE_FIRST') return data.invoices.indexOf(a).compareTo(data.invoices.indexOf(b));
@@ -204,7 +207,15 @@ class _InvoiceSettlementPageState extends ConsumerState<InvoiceSettlementPage> {
     if (payable != BigInt.zero) return null;
     final cashDate = _cashDate.toDateTime();
     final cashDays = DateTime.utc(cashDate.year, cashDate.month, cashDate.day).millisecondsSinceEpoch ~/ 86400000;
-    final numerator = moment - cash * BigInt.from(cashDays);
+    var oldMoment = BigInt.zero;
+    for (final p in data.existingPayments) {
+      final amount = _oldPayments[_paymentKey(p)] ?? BigInt.zero;
+      if (amount == BigInt.zero) continue;
+      final date = DateTime.tryParse(p.kind == 'CHEQUE' ? (p.dueDate ?? '') : p.date);
+      if (date == null) return null;
+      oldMoment += amount * BigInt.from(DateTime.utc(date.year,date.month,date.day).millisecondsSinceEpoch ~/ 86400000);
+    }
+    final numerator = moment - cash * BigInt.from(cashDays) - oldMoment;
     var rounded = numerator ~/ cheque;
     final rem = numerator - rounded * cheque;
     if (rem >= BigInt.zero && rem * BigInt.from(2) >= cheque) rounded += BigInt.one;
@@ -300,7 +311,7 @@ class _InvoiceSettlementPageState extends ConsumerState<InvoiceSettlementPage> {
       final discount = _units(_discountController.text) ?? BigInt.zero;
       final cash = _useCheque && _useCash ? (_units(_cashAmountController.text) ?? BigInt.zero) : BigInt.zero;
       final extra = _extraCheques.fold(BigInt.zero, (a, c) => a + (_units(c.amount.text) ?? BigInt.zero));
-      final remaining = total - discount - cash - (_useCheque ? extra : BigInt.zero);
+      final remaining = total - _oldTotal - discount - cash - (_useCheque ? extra : BigInt.zero);
       if (_useCheque) _setAmount(_chequeAmountController, remaining > BigInt.zero ? remaining : BigInt.zero);
       else if (_useCash) _setAmount(_cashAmountController, remaining > BigInt.zero ? remaining : BigInt.zero);
     } finally { _adjusting = false; }
@@ -415,7 +426,12 @@ class _InvoiceSettlementPageState extends ConsumerState<InvoiceSettlementPage> {
   BigInt minBigInt(BigInt a, BigInt b) => a<b?a:b;
 
   void _suggestCash(InvoiceSettlementPreparation data) {
-    final total = (_units(data.totalRemainingAmount) ?? BigInt.zero) - (_units(_discountController.text) ?? BigInt.zero);
+    final total = (_units(data.totalRemainingAmount) ?? BigInt.zero) - _oldTotal - (_units(_discountController.text) ?? BigInt.zero);
+    if (_oldTotal > BigInt.zero) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('با پرداخت قبلی، مبلغ نقدی را دستی انتخاب کنید؛ رأس جدید با تاریخ واقعی پرداخت‌ها محاسبه می‌شود.')));
+      setState(() { _useCash = true; _chequeDueDate = null; });
+      return;
+    }
     if (total <= BigInt.zero) return;
     final initial = _initialMaturity(data);
     if (initial == null) return;
@@ -436,6 +452,7 @@ class _InvoiceSettlementPageState extends ConsumerState<InvoiceSettlementPage> {
 
   BigInt? get _enteredUnits {
     final amounts = <BigInt?>[
+      _oldTotal,
       if (_useCheque) _units(_chequeAmountController.text),
       if (_useCheque) for (final c in _extraCheques) _units(c.amount.text),
       if (_useCash) _units(_cashAmountController.text),
@@ -448,7 +465,7 @@ class _InvoiceSettlementPageState extends ConsumerState<InvoiceSettlementPage> {
   double get _enteredTotal =>
       (_useCheque ? _amount(_chequeAmountController) + _extraCheques.fold<double>(0, (sum, c) => sum + _amount(c.amount)) : 0) +
       (_useCash ? _amount(_cashAmountController) : 0) +
-      _amount(_discountController);
+      _amount(_discountController) + _oldTotal.toDouble()/10000;
 
   Future<void> _pickDate({required String field, Jalali? initial}) async {
     final current = switch (field) {
@@ -529,6 +546,7 @@ class _InvoiceSettlementPageState extends ConsumerState<InvoiceSettlementPage> {
         'requestId': _newRequestId(),
         'invoiceIds': widget.invoiceIds,
         'allocationOrder': _allocationOrder,
+        if (_oldPayments.isNotEmpty) 'existingPayments': [for (final p in data.existingPayments) if ((_oldPayments[_paymentKey(p)] ?? BigInt.zero) > BigInt.zero) {'paymentId':p.paymentId,'kind':p.kind,'amount':_oldPayments[_paymentKey(p)]!.toDouble()/10000}],
         if (_allocationOrder == 'MANUAL') 'manualAllocations': [for (final row in data.invoices) {'invoiceId': row.id, 'amount': double.tryParse((_manual[row.id] ?? '0').replaceAll(',', '')) ?? 0}],
         if (_useCheque)
           'cheques': <Map<String, dynamic>>[<String, dynamic>{
@@ -674,6 +692,7 @@ class _InvoiceSettlementPageState extends ConsumerState<InvoiceSettlementPage> {
             ),
           ),
           const SizedBox(height: 8),
+          _existingPaymentCard(data),
           SwitchListTile(
             value: _useCheque,
             title: const Text('صدور چک'),
@@ -781,7 +800,7 @@ class _InvoiceSettlementPageState extends ConsumerState<InvoiceSettlementPage> {
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   Text(
-                    'پرداخت واقعی: ${_formatMoney(_enteredTotal - _amount(_discountController))} ریال | تخفیف: ${_formatMoney(_amount(_discountController))} ریال',
+                    'پرداخت جدید: ${_formatMoney(_enteredTotal - _amount(_discountController) - _oldTotal.toDouble()/10000)} ریال | تخفیف: ${_formatMoney(_amount(_discountController))} ریال',
                   ),
                   const SizedBox(height: 5),
                   Text(
@@ -805,12 +824,69 @@ class _InvoiceSettlementPageState extends ConsumerState<InvoiceSettlementPage> {
                     child: CircularProgressIndicator(strokeWidth: 2),
                   )
                 : const Icon(Icons.check_circle_outline),
-            label: const Text('ثبت پرداخت'),
+            label: Text(_oldPayments.isNotEmpty && !_useCheque && !_useCash ? 'تخصیص و تسویه فاکتورها' : 'ثبت پرداخت و تسویه'),
           ),
           const SizedBox(height: 24),
         ],
       ),
     );
+  }
+
+  void _applyOldPayment(InvoiceSettlementPreparation data, ExistingSettlementPayment p, BigInt amount) {
+    final key = _paymentKey(p);
+    setState(() {
+      if (amount == BigInt.zero) { _oldPayments.remove(key); } else { _oldPayments[key] = amount; }
+      _autoBalance = true;
+      _chequeDueDate = null;
+      final net = (_units(data.totalRemainingAmount) ?? BigInt.zero) - _oldTotal - (_units(_discountController.text) ?? BigInt.zero);
+      if (net <= BigInt.zero) { _useCheque = false; _useCash = false; }
+    });
+    _balancePayments(data);
+  }
+
+  BigInt _oldLimit(InvoiceSettlementPreparation data, ExistingSettlementPayment p) {
+    final available = _units(p.available) ?? BigInt.zero;
+    final remaining = (_units(data.totalRemainingAmount) ?? BigInt.zero) - (_units(_discountController.text) ?? BigInt.zero) - _oldTotal + (_oldPayments[_paymentKey(p)] ?? BigInt.zero);
+    return maxBigInt(BigInt.zero,minBigInt(available,remaining));
+  }
+
+  Future<void> _editOldAmount(InvoiceSettlementPreparation data, ExistingSettlementPayment p) async {
+    final maxAmount = _oldLimit(data,p);
+    final controller = TextEditingController();
+    _setAmount(controller,_oldPayments[_paymentKey(p)] ?? maxAmount);
+    final chosen = await showDialog<BigInt>(context:context,builder:(ctx)=>StatefulBuilder(builder:(ctx,update){
+      final value = _units(controller.text);
+      return AlertDialog(title: const Text('مبلغ تخصیص پرداخت قبلی'),content: Column(mainAxisSize:MainAxisSize.min,children:[
+        Text('حداکثر: ${_formatMoney(maxAmount.toDouble()/10000)} ریال'),
+        TextField(controller:controller,keyboardType:TextInputType.number,inputFormatters:const [ChequeAmountFormatter()],
+          decoration:const InputDecoration(labelText:'مبلغ (ریال)'),onChanged:(_)=>update((){})),
+      ]),actions:[
+        TextButton(onPressed:()=>Navigator.pop(ctx),child:const Text('انصراف')),
+        FilledButton(onPressed:value==null || value>maxAmount ? null : ()=>Navigator.pop(ctx,value),child:const Text('تأیید')),
+      ]);
+    }));
+    WidgetsBinding.instance.addPostFrameCallback((_)=>controller.dispose());
+    if (mounted && chosen!=null) _applyOldPayment(data,p,chosen);
+  }
+
+  Widget _existingPaymentCard(InvoiceSettlementPreparation data) {
+    final net = maxBigInt(BigInt.zero,(_units(data.totalRemainingAmount) ?? BigInt.zero)-_oldTotal-(_units(_discountController.text) ?? BigInt.zero));
+    return Card(child: ExpansionTile(
+      leading: const Icon(Icons.account_balance_wallet_outlined),
+      title: const Text('استفاده از پرداخت‌های قبلی'),
+      subtitle: Text('اعتبار انتخاب‌شده: ${_formatMoney(_oldTotal.toDouble()/10000)} ریال'),
+      children:[
+        if(data.existingPayments.isEmpty) const ListTile(title:Text('پرداخت تخصیص‌نیافته‌ای برای این شرکت وجود ندارد.')),
+        for(final p in data.existingPayments) ListTile(
+          leading: Checkbox(value:_oldPayments.containsKey(_paymentKey(p)),
+            onChanged:_saving ? null : (v)=>_applyOldPayment(data,p,v==true?_oldLimit(data,p):BigInt.zero)),
+          title:Text('${p.kind=='CHEQUE'?'چک':'واریز'} ${p.reference ?? ''}'),
+          subtitle:Text('اعتبار: ${_formatMoney(double.parse(p.available))} ریال\nتخصیص: ${_formatMoney((_oldPayments[_paymentKey(p)]??BigInt.zero).toDouble()/10000)} ریال'),
+          trailing:IconButton(tooltip:'تغییر مبلغ تخصیص',icon:const Icon(Icons.edit_outlined),onPressed:_saving?null:()=>_editOldAmount(data,p)),
+        ),
+        Padding(padding:const EdgeInsets.all(12),child:Text('باقی‌مانده برای پرداخت جدید: ${_formatMoney(net.toDouble()/10000)} ریال',style:const TextStyle(fontWeight:FontWeight.bold))),
+      ],
+    ));
   }
 
   Widget _allocationCard(InvoiceSettlementPreparation data) {
