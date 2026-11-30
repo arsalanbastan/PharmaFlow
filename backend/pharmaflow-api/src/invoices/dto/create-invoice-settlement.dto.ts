@@ -76,7 +76,27 @@ class ManualInvoiceAllocationDto {
   amount: number;
 }
 
+class ExistingPaymentAllocationDto {
+  @IsUUID('4')
+  paymentId: string;
+
+  @IsIn(['CHEQUE', 'CASH'])
+  kind: 'CHEQUE' | 'CASH';
+
+  @Type(() => Number)
+  @IsNumber({ maxDecimalPlaces: 4 })
+  @Min(0.0001)
+  amount: number;
+}
+
 export class CreateInvoiceSettlementDto {
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(200)
+  @ValidateNested({ each: true })
+  @Type(() => ExistingPaymentAllocationDto)
+  existingPayments?: ExistingPaymentAllocationDto[];
+
   @IsOptional()
   @IsUUID('4')
   requestId?: string;
