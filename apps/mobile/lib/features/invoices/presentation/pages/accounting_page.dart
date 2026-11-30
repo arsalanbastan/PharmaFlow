@@ -392,19 +392,21 @@ class _AccountingPageState extends ConsumerState<AccountingPage> {
             child: Padding(padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
               child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children:[
                 Text('تعداد فاکتور باز: ${summary['currentUnpaidCount']}', style: const TextStyle(fontSize: 12)),
-                Text('مانده حساب باز: ${_money(_sum(_rows.where(_eligible)))} ریال', style: const TextStyle(fontSize: 12)),
+                Text('مانده حساب باز: ${money('closingPayable')} ریال', style: const TextStyle(fontSize: 12)),
                 if (_summaryExpanded) ConstrainedBox(
                   constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * .22),
                   child: SingleChildScrollView(child: DefaultTextStyle.merge(
                     style: const TextStyle(fontSize: 12), child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
                       Text('مانده ابتدای سال: ${money('openingPayable')} ریال'),
                       Text('خرید طی سال: ${money('purchases')} ریال'),
-                      Text('نقد: ${money('cashAllocated')} | چک: ${money('chequesAllocated')} ریال'),
+                      Text('نقد: ${money('cashRecorded')} | چک: ${money('chequesRecorded')} ریال'),
                       Text('تخفیف: ${money('discountsAllocated')} ریال'),
                       Text('تهاتر طی سال: ${money('offsetsAllocated')} ریال'),
-                      Text('مانده محاسباتی پایان دوره: ${money('closingPayable')} ریال'),
+                      Text('مانده ثبت‌شده پایان دوره: ${money('closingPayable')} ریال'),
+                      Text('مانده فاکتورهای باز: ${_money(_sum(_rows.where(_eligible)))} ریال'),
+                      Text('اعتبار تخصیص‌نیافته: ${money('unallocatedPayments')} ریال'),
                       Text('مانده فعلی سنوات قبل: ${money('currentPriorYearPayable')} ریال'),
-                      Text('آخرین پرداخت تخصیص‌یافته: ${_date(summary['latestPaymentDate']?.toString())}'),
+                      Text('آخرین پرداخت ثبت‌شده: ${_date(summary['latestPaymentDate']?.toString())}'),
                       if (summary['receivable'] != null) ...[
                         Text('مانده مطالبات ثبت‌شده: ${money('receivable')} ریال'),
                         Text('دریافت طی سال: ${money('receipts')} ریال'),
@@ -412,7 +414,7 @@ class _AccountingPageState extends ConsumerState<AccountingPage> {
                         const Text('مطالبات فقط بر اساس دفتر دستی؛ اسناد قدیمی خودکار وارد نشده‌اند.'),
                       ] else const Text('مطالبات فروش: اطلاعات وصول موجود نیست'),
                       if (summary['unclassifiedInvoiceCount'] != 0) Text('اسناد ناقص: ${summary['unclassifiedInvoiceCount']}'),
-                      const Text('بازسازی بر اساس تخصیص‌های فعال فعلی؛ نه مانده قطعی دفتر کل.'),
+                      const Text('گردش حساب بر اساس اسناد ثبت‌شده است؛ کامل بودن سوابق و مانده اولیه باید بررسی شود.'),
                     ])))),
                 InkWell(onTap: () => setState(() => _summaryExpanded = !_summaryExpanded),
                   child: SizedBox(height: 24, child: Center(child: Icon(
