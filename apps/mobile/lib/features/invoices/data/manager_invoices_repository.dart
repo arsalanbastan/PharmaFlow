@@ -1,5 +1,6 @@
 import '../../../core/network/api_client.dart';
 import '../../../core/network/api_constants.dart';
+import '../../../core/network/financial_recovery.dart';
 import '../domain/manager_invoice.dart';
 import '../domain/manager_invoice_settlement.dart';
 
@@ -7,6 +8,7 @@ class ManagerInvoicesRepository {
   const ManagerInvoicesRepository(this._apiClient);
 
   final ApiClient _apiClient;
+  FinancialRecovery get recovery => FinancialRecovery(_apiClient);
 
   Future<ManagerInvoicePage> getPage({
     String? query,
@@ -50,7 +52,7 @@ class ManagerInvoicesRepository {
   }
 
   Future<void> createCompanyOffset(String companyId, Map<String,dynamic> entry) async {
-    await _apiClient.post('${ApiConstants.invoicesEndpoint}/accounting/companies/$companyId/offsets', body: entry);
+    await recovery.submit('${ApiConstants.invoicesEndpoint}/accounting/companies/$companyId/offsets', entry);
   }
 
   Future<List<Map<String,dynamic>>> receivableEntries(String companyId) async {
@@ -60,7 +62,7 @@ class ManagerInvoicesRepository {
   }
 
   Future<void> createReceivableEntry(String companyId, Map<String,dynamic> entry) async {
-    await _apiClient.post('${ApiConstants.invoicesEndpoint}/accounting/companies/$companyId/receivables', body: entry);
+    await recovery.submit('${ApiConstants.invoicesEndpoint}/accounting/companies/$companyId/receivables', entry);
   }
 
   Future<List<ManagerInvoiceCompany>> accountingCompanies() async {
