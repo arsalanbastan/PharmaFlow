@@ -106,6 +106,12 @@ class ManagerInvoicesRepository {
       body: {'status': status, 'reason': reason, 'expectedStatus': expectedStatus});
   }
 
+  Future<void> releaseAllocation(String invoiceId, Map<String,dynamic> row, String reason) async {
+    await _apiClient.patch('${ApiConstants.invoicesEndpoint}/$invoiceId/allocations/${row['id']}/release',
+      body: {'kind':row['type'],'expectedAmount':row['amount'].toString(),
+        'expectedUpdatedAt':row['updatedAt'],'reason':reason});
+  }
+
   Future<List<Map<String, dynamic>>> settlementHistory(String id) async {
     final payload = await _apiClient.get('${ApiConstants.invoicesEndpoint}/$id/settlement-history');
     if (payload is! Map || payload['items'] is! List) throw const ApiDecodingException('Invalid settlement history.');
