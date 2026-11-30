@@ -141,7 +141,7 @@ describe('InvoicesService settlement', () => {
       $queryRaw: jest.fn().mockResolvedValue([]),
       arsenInvoice: { findMany: jest.fn().mockResolvedValue(rows) },
       bankAccount: { count: jest.fn().mockResolvedValue(2) },
-      cheques: [{ create: jest.fn().mockResolvedValueOnce({ id: 'cheque-1' }).mockResolvedValueOnce({ id: 'cheque-2' }) },
+      cheque: { create: jest.fn().mockResolvedValueOnce({ id: 'cheque-1' }).mockResolvedValueOnce({ id: 'cheque-2' }) },
       cashPayment: {
         create: jest.fn().mockResolvedValue({ id: 'cash-1' }),
       },
@@ -165,7 +165,7 @@ describe('InvoicesService settlement', () => {
     await expect(
       service.createSettlement({
         invoiceIds: [invoiceA, invoiceB],
-        cheque: {
+        cheques: [{
           amount: 150,
           bankAccountId: chequeBank,
           chequeNumber: '123',
