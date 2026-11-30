@@ -71,6 +71,20 @@ class ManagerInvoicesRepository {
     );
   }
 
+  Future<Uri> settlementAttachmentUrl(String type, String id) async {
+    final endpoint = switch (type) {
+      'CHEQUE' => ApiConstants.chequeAttachmentsEndpoint,
+      'CASH' => ApiConstants.cashPaymentAttachmentsEndpoint,
+      _ => throw ArgumentError('Invalid attachment type.'),
+    };
+    final payload = await _apiClient.get('$endpoint/$id/download-url');
+    final url = payload is Map ? Uri.tryParse(payload['downloadUrl']?.toString() ?? '') : null;
+    if (url == null || !url.hasAuthority || url.scheme != 'https') {
+      throw const ApiDecodingException('Invalid attachment download URL.');
+    }
+    return url;
+  }
+
   Future<List<Map<String, dynamic>>> settlementHistory(String id) async {
     final payload = await _apiClient.get('${ApiConstants.invoicesEndpoint}/$id/settlement-history');
     if (payload is! Map || payload['items'] is! List) throw const ApiDecodingException('Invalid settlement history.');
