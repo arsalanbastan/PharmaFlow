@@ -1,8 +1,11 @@
 name: Accounting development checks
 on:
   push:
-    branches: [feature/accounting-management]
+    branches: [feature/accounting-management, feature/accounting-price-integration]
   workflow_dispatch:
+concurrency:
+  group: accounting-${{ github.ref }}
+  cancel-in-progress: true
 permissions:
   contents: read
 jobs:
@@ -32,9 +35,10 @@ jobs:
       - run: npm ci
       - run: npm run build
       - run: npx prisma migrate deploy
-      - run: npm test -- --runInBand invoices cheques
+      - run: npm test -- --runInBand invoices cheques price-increases orders auth staff-settings
       - run: node test/accounting-sales.integration.cjs
       - run: node test/accounting-offset.integration.cjs
+      - run: node test/price-increases.integration.cjs
   manager:
     runs-on: ubuntu-latest
     defaults:
@@ -47,15 +51,19 @@ jobs:
           flutter-version: '3.44.7'
           channel: stable
       - run: flutter pub get
-      - run: flutter analyze --no-pub --no-fatal-infos lib/features/invoices lib/features/sales_invoices lib/features/dashboard lib/core/network/financial_recovery.dart lib/core/router lib/shared/app_shell lib/core/sync/cheque_pull_merge_service.dart lib/core/sync/sync_service.dart
+      - run: flutter analyze --no-pub --no-fatal-infos lib/features/invoices lib/features/sales_invoices lib/features/price_increases lib/features/orders lib/shared/quick_actions lib/features/dashboard lib/core/network/financial_recovery.dart lib/core/router lib/shared/app_shell lib/core/sync/cheque_pull_merge_service.dart lib/core/sync/sync_service.dart
       - run: flutter test test/settlement_period_capacity_test.dart test/cheque_pull_merge_service_test.dart
       - run: flutter pub get
         working-directory: packages/sales_invoices_ui
       - run: flutter analyze --no-pub --no-fatal-infos lib
         working-directory: packages/sales_invoices_ui
-      - run: flutter test test/financial_recovery_test.dart
+      - run: flutter test test/financial_recovery_test.dart test/quick_actions_edge_panel_test.dart
         working-directory: apps/mobile
 
+      - run: flutter pub get
+        working-directory: packages/price_increases_ui
+      - run: flutter test
+        working-directory: packages/price_increases_ui
   manager_debug_compile:
     needs: [backend, manager]
     runs-on: ubuntu-latest
