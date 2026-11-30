@@ -162,3 +162,66 @@ describe('SalesInvoicesService', () => {
     );
   });
 });
+
+describe('company sales accounting', () => {
+  const companyId = '11111111-1111-4111-8111-111111111111';
+  const requestId = '22222222-2222-4222-8222-222222222222';
+  const catalogItemId = '33333333-3333-4333-8333-333333333333';
+  function setup() {
+    let committed: any = null;
+    const entries: any[] = [];
+    const tx = {
+      company: {findFirst: jest.fn().mockResolvedValue({id:companyId,name:'Company'})},
+      salesInvoice: {
+        create: jest.fn(async ({data}:any)=>({...data,sequence:1n,items:[]})),
+        update: jest.fn(async ({data}:any)=>({...tx.salesInvoice.create.mock.calls[0][0].data,...data,sequence:1n,items:[]})),
+      },
+      companyReceivableEntry: {create: jest.fn(async ({data}:any)=>{entries.push(data);return data;})},
+    };
+    const prisma = {
+      salesInvoice:{findUnique:jest.fn(async()=>committed)},
+      salesInvoiceProfile:{upsert:jest.fn().mockResolvedValue({sellerName:'Pharmacy',manualServiceTariff:0,freeServiceTariff:0})},
+      arsenCatalogItem:{findMany:jest.fn().mockResolvedValue([{id:catalogItemId,arsenDrugId:1n,category:'GOODS',persianName:'Item'}])},
+      $transaction:jest.fn(async (callback:any)=>{
+        const before = entries.length;
+        try {
+          const result = await callback(tx);
+          committed = await tx.salesInvoice.update.mock.results[0].value;
+          return result;
+        } catch(error) { entries.length=before; throw error; }
+      }),
+    };
+    const audit={record:jest.fn().mockResolvedValue(undefined)};
+    const service=new SalesInvoicesService(prisma as never,audit as never);
+    const dto={buyerCompanyId:companyId,accountingRequestId:requestId,issueDate:new Date().toISOString(),
+      invoiceType:'GOODS' as const,settlementMode:'CREDIT' as const,
+      items:[{catalogItemId,quantity:2,unitPrice:100}],discount:10};
+    return {service,tx,prisma,entries,dto};
+  }
+  it('creates exact credit receivable and replays without another invoice',async()=>{
+    const {service,tx,entries,dto}=setup();
+    await service.createCompanySale(dto);
+    expect(entries).toHaveLength(1);
+    expect(entries[0]).toMatchObject({companyId,kind:'RECEIVABLE',amount:new Prisma.Decimal(190),reference:'PF-00000001'});
+    await service.createCompanySale(dto);
+    expect(tx.salesInvoice.create).toHaveBeenCalledTimes(1);
+    expect(entries).toHaveLength(1);
+    await expect(service.createCompanySale({...dto,discount:20})).rejects.toThrow();
+  });
+  it('does not create a receivable for cash sales',async()=>{
+    const {service,tx,dto}=setup();
+    await service.createCompanySale({...dto,settlementMode:'CASH'});
+    expect(tx.companyReceivableEntry.create).not.toHaveBeenCalled();
+  });
+  it('propagates receivable creation failure instead of reporting success',async()=>{
+    const {service,tx,entries,dto}=setup();
+    tx.companyReceivableEntry.create.mockRejectedValueOnce(new Error('ledger unavailable'));
+    await expect(service.createCompanySale(dto)).rejects.toThrow('ledger unavailable');
+    expect(entries).toHaveLength(0);
+  });
+  it('rejects company sale fields on ordinary sale route service',async()=>{
+    const {service,dto,tx}=setup();
+    await expect(service.create(dto)).rejects.toThrow();
+    expect(tx.salesInvoice.create).not.toHaveBeenCalled();
+  });
+});
