@@ -346,6 +346,40 @@ export class InvoicesService {
     }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
   }
 
+  async releasePaymentAllocation(invoiceId: string, allocationId: string, body: {kind: string; expectedAmount: string; expectedUpdatedAt: string; reason: string}) {
+    if (!UUID_PATTERN.test(invoiceId) || !UUID_PATTERN.test(allocationId) ||
+        !['CHEQUE','CASH'].includes(body?.kind) || typeof body?.expectedAmount !== 'string' ||
+        !/^\d+(?:\.\d{1,4})?$/.test(body.expectedAmount) ||
+        typeof body.expectedUpdatedAt !== 'string' || !Number.isFinite(Date.parse(body.expectedUpdatedAt)) ||
+        typeof body.reason !== 'string' || !body.reason.trim() || body.reason.length > 1000)
+      throw new BadRequestException('Invalid allocation release request.');
+    return this.prisma.$transaction(async tx => {
+      await tx.$queryRaw`SELECT "id" FROM "arsen_invoices" WHERE "id"::text = ${invoiceId} FOR UPDATE`;
+      const invoice = await tx.arsenInvoice.findUnique({where:{id:invoiceId},select:{id:true,companyId:true}});
+      if (!invoice) throw new NotFoundException('Invoice not found.');
+      const allocation = body.kind === 'CHEQUE'
+        ? await tx.chequeInvoiceAllocation.findFirst({where:{id:allocationId,invoiceId},include:{cheque:{select:{id:true,companyId:true}}}})
+        : await tx.cashPaymentInvoiceAllocation.findFirst({where:{id:allocationId,invoiceId},include:{cashPayment:{select:{id:true,companyId:true}}}});
+      if (!allocation) throw new ConflictException('Allocation no longer exists; reload history.');
+      const payment = 'cheque' in allocation ? allocation.cheque : allocation.cashPayment;
+      if (payment.companyId !== invoice.companyId) throw new ConflictException('Payment company mismatch.');
+      if (body.kind === 'CHEQUE') {
+        await tx.$queryRaw`SELECT "id" FROM "cheques" WHERE "id"::text = ${payment.id} FOR UPDATE`;
+      } else {
+        await tx.$queryRaw`SELECT "id" FROM "cash_payments" WHERE "id"::text = ${payment.id} FOR UPDATE`;
+      }
+      if (!allocation.amount.equals(body.expectedAmount) ||
+          allocation.updatedAt.getTime() !== Date.parse(body.expectedUpdatedAt))
+        throw new ConflictException('Allocation changed; reload history.');
+      if (body.kind === 'CHEQUE') await tx.chequeInvoiceAllocation.delete({where:{id:allocationId}});
+      else await tx.cashPaymentInvoiceAllocation.delete({where:{id:allocationId}});
+      await this.auditLog.record({action:'RELEASE_INVOICE_PAYMENT_ALLOCATION',entityType:'ARSEN_INVOICE',entityId:invoiceId,
+        before:{allocationId,paymentId:payment.id,kind:body.kind,amount:allocation.amount.toString(),updatedAt:allocation.updatedAt},
+        after:{released:true,reason:body.reason.trim(),paymentPreserved:true}},tx);
+      return {allocationId,paymentId:payment.id,releasedAmount:allocation.amount.toString(),released:true};
+    }, {isolationLevel:Prisma.TransactionIsolationLevel.Serializable});
+  }
+
   async settlementHistory(id: string) {
     if (!UUID_PATTERN.test(id)) throw new BadRequestException('Invalid invoice id.');
     const attachments = { where: { deletedAt: null }, select: { id: true, fileName: true, mimeType: true, fileSize: true } } as const;
@@ -353,12 +387,12 @@ export class InvoicesService {
       where: { id },
       select: {
         id: true,
-        chequeAllocations: { select: { id: true, amount: true, createdAt: true, cheque: { select: {
+        chequeAllocations: { select: { id: true, amount: true, createdAt: true, updatedAt: true, cheque: { select: {
           id: true, chequeNumber: true, chequeDate: true, dueDate: true, status: true, clearingStatus: true, clearingUpdatedAt: true, deletedAt: true,
           isRegisteredInSayad: true, amount: true, description: true,
           bankAccount: { select: { bankName: true, accountTitle: true } }, attachments,
         } } } },
-        cashPaymentAllocations: { select: { id: true, amount: true, createdAt: true, cashPayment: { select: {
+        cashPaymentAllocations: { select: { id: true, amount: true, createdAt: true, updatedAt: true, cashPayment: { select: {
           id: true, paymentDate: true, paymentMethod: true, trackingNumber: true, deletedAt: true, amount: true, description: true,
           bankAccount: { select: { bankName: true, accountTitle: true } }, attachments,
         } } } },
@@ -371,7 +405,7 @@ export class InvoicesService {
       items: [
         ...invoice.chequeAllocations.map(a => ({
           id: a.id, type: 'CHEQUE', amount: a.amount.toString(), date: a.cheque.chequeDate,
-          createdAt: a.createdAt, paymentId: a.cheque.id, paymentAmount: a.cheque.amount.toString(),
+          createdAt: a.createdAt, updatedAt: a.updatedAt, paymentId: a.cheque.id, paymentAmount: a.cheque.amount.toString(),
           reference: a.cheque.chequeNumber, dueDate: a.cheque.dueDate, status: a.cheque.status, clearingStatus: a.cheque.clearingStatus, clearingUpdatedAt: a.cheque.clearingUpdatedAt,
           isRegisteredInSayad: a.cheque.isRegisteredInSayad,
           active: a.cheque.deletedAt == null && !['CANCELLED', 'Cancelled', 'BOUNCED', 'VOIDED'].includes(a.cheque.status ?? '') && !['BOUNCED','VOIDED'].includes(a.cheque.clearingStatus ?? ''),
@@ -379,7 +413,7 @@ export class InvoicesService {
         })),
         ...invoice.cashPaymentAllocations.map(a => ({
           id: a.id, type: 'CASH', amount: a.amount.toString(), date: a.cashPayment.paymentDate,
-          createdAt: a.createdAt, paymentId: a.cashPayment.id, paymentAmount: a.cashPayment.amount.toString(),
+          createdAt: a.createdAt, updatedAt: a.updatedAt, paymentId: a.cashPayment.id, paymentAmount: a.cashPayment.amount.toString(),
           reference: a.cashPayment.trackingNumber, status: a.cashPayment.paymentMethod,
           active: a.cashPayment.deletedAt == null, deleted: a.cashPayment.deletedAt != null,
           description: a.cashPayment.description, bank: a.cashPayment.bankAccount, attachments: a.cashPayment.attachments,
