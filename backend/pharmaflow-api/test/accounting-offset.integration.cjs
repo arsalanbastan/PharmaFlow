@@ -35,6 +35,26 @@ const run=fn=>context.run({source:'MOBILE_APP',actorVerified:true,actorUserId:ra
   assert.equal(history.items.find(x=>x.type==='CHEQUE').active,false);
   assert.equal(history.items.find(x=>x.type==='OFFSET').amount,'400');
   assert.equal((await service.listReceivableEntries(company.id)).filter(x=>x.kind==='OFFSET').length,1);
-  console.log('PASS: actual offset replay, balance cap, cheque bounce, ledger and commitment consistency');
+  // Database-level protection also covers direct ORM operations and sync upserts.
+  await assert.rejects(()=>db.cheque.update({where:{id:cheque.id},data:{amount:'601'}}));
+  await assert.rejects(()=>db.cheque.update({where:{id:cheque.id},data:{deletedAt:new Date()}}));
+  await assert.rejects(()=>db.cheque.delete({where:{id:cheque.id}}));
+  await db.cheque.update({where:{id:cheque.id},data:{description:'CI allowed metadata',isRegisteredInSayad:true}});
+  await db.cheque.update({where:{id:cheque.id},data:{amount:'600'}});
+  const cash=await db.cashPayment.create({data:{amount:'300',paymentDate:new Date(),companyId:company.id,bankAccountId:bank.id,paymentMethod:'BANK_DEPOSIT'}});
+  await db.cashPaymentInvoiceAllocation.create({data:{invoiceId:invoice.id,cashPaymentId:cash.id,amount:'300'}});
+  await assert.rejects(()=>db.cashPayment.update({where:{id:cash.id},data:{amount:'301'}}));
+  await assert.rejects(()=>db.cashPayment.update({where:{id:cash.id},data:{deletedAt:new Date()}}));
+  await assert.rejects(()=>db.cashPayment.delete({where:{id:cash.id}}));
+  await db.cashPayment.update({where:{id:cash.id},data:{description:'CI allowed metadata',notes:'allowed'}});
+  await db.cashPayment.update({where:{id:cash.id},data:{amount:'300'}});
+  assert.equal((await service.findOne(invoice.id)).remainingAmount,'300');
+  const independent=await db.cashPayment.create({data:{amount:'10',paymentDate:new Date(),companyId:company.id,bankAccountId:bank.id,paymentMethod:'BANK_DEPOSIT'}});
+  await db.cashPayment.update({where:{id:independent.id},data:{amount:'20'}});
+  await db.cashPayment.delete({where:{id:independent.id}});
+  const independentCheque=await db.cheque.create({data:{chequeNumber:'CI-independent',amount:'10',chequeDate:new Date(),companyId:company.id,bankAccountId:bank.id}});
+  await db.cheque.update({where:{id:independentCheque.id},data:{amount:'20'}});
+  await db.cheque.delete({where:{id:independentCheque.id}});
+  console.log('PASS: actual offset replay, balance cap, cheque bounce, ledger and commitment consistency, allocated payment mutation protection');
  }finally{await db.$disconnect();}
 })().catch(error=>{console.error(error);process.exitCode=1;});
