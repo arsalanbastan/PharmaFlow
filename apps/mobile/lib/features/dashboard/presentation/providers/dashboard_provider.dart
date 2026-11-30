@@ -208,7 +208,7 @@ List<CommitmentPeriod> _buildPeriods(
   }
 
   final periods = <CommitmentPeriod>[];
-  final currentStart = _calculateCurrentPeriodStart(today);
+  final currentStart = commitmentPeriodStart(today);
 
   final futureCheques = cheques
       .where((cheque) => !cheque.dueDate.isBefore(currentStart))
@@ -234,7 +234,7 @@ List<CommitmentPeriod> _buildPeriods(
       throw StateError('Dashboard period generation exceeded safety guard.');
     }
 
-    final end = _calculatePeriodEnd(currentPeriodStart);
+    final end = commitmentPeriodEnd(currentPeriodStart);
 
     var commitmentCount = 0;
     var totalAmount = 0;
@@ -364,7 +364,7 @@ bool _isInRange(DateTime value, DateTime start, DateTime end) {
   return !value.isBefore(start) && value.isBefore(end);
 }
 
-DateTime _calculateCurrentPeriodStart(DateTime date) {
+DateTime commitmentPeriodStart(DateTime date) {
   final jDate = Jalali.fromDateTime(date);
   final day = jDate.day;
 
@@ -381,13 +381,13 @@ DateTime _calculateCurrentPeriodStart(DateTime date) {
   }
 
   final previousMonth = jDate.month == 1
-      ? Jalali(jDate.year - 1, 12, 25)
-      : Jalali(jDate.year, jDate.month - 1, 25);
+      ? Jalali(jDate.year - 1, 12, 26)
+      : Jalali(jDate.year, jDate.month - 1, 26);
 
   return previousMonth.toDateTime();
 }
 
-DateTime _calculatePeriodEnd(DateTime start) {
+DateTime commitmentPeriodEnd(DateTime start) {
   final jDate = Jalali.fromDateTime(start);
 
   if (jDate.day == 6) {
