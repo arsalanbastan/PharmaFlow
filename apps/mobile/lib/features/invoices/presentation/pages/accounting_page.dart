@@ -261,7 +261,6 @@ class _AccountingPageState extends ConsumerState<AccountingPage> {
                 Text('تعداد فاکتورهای باز فعلی: ${summary['currentUnpaidCount']}', maxLines: 1, overflow: TextOverflow.ellipsis),
                 Text('مانده پرداختنی فعلی: ${_money(_sum(_rows.where(_eligible)))} ریال', maxLines: 1, overflow: TextOverflow.ellipsis),
 
-            if (summary != null) ...[
               Text('مانده ابتدای سال: ${money('openingPayable')} ریال'),
               Text('خرید طی سال: ${money('purchases')} ریال'),
               Text('نقد: ${money('cashAllocated')} | چک: ${money('chequesAllocated')} ریال'),
@@ -278,7 +277,6 @@ class _AccountingPageState extends ConsumerState<AccountingPage> {
               ] else const Text('مطالبات فروش: اطلاعات وصول موجود نیست'),
               if (summary['unclassifiedInvoiceCount'] != 0) Text('اسناد ناقص: ${summary['unclassifiedInvoiceCount']}'),
               const Text('بازسازی بر اساس تخصیص‌های فعال فعلی؛ نه مانده قطعی دفتر کل.'),
-            ],
           ])))))),
 
           Row(children:[
