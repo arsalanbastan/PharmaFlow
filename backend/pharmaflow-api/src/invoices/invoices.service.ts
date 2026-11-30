@@ -538,7 +538,7 @@ export class InvoicesService {
                   : new Date(cheque.dueDate),
               companyId: invoices[0].company.id,
               bankAccountId: cheque.bankAccountId,
-              status: 'ISSUED',
+              status: 'Issued',
               isRegisteredInSayad: false,
               description:
                 cheque.description?.trim() || dto.notes?.trim() || null,
