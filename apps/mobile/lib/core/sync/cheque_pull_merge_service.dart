@@ -484,12 +484,12 @@ LIMIT 1
   String _requiredStatus(RemoteChequeRecord change) {
     final value = change.status?.trim();
 
-    switch (value) {
-      case 'Issued':
+    switch (value?.toUpperCase()) {
+      case 'ISSUED':
         return 'Issued';
-      case 'Registered':
+      case 'REGISTERED':
         return 'Registered';
-      case 'Cancelled':
+      case 'CANCELLED':
         return 'Cancelled';
     }
 
