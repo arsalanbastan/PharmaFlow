@@ -29,11 +29,15 @@ Future<void> _firebaseMessagingBackgroundHandler(RemoteMessage message) async {
   await Firebase.initializeApp();
 }
 
+const _acceptanceMode = bool.fromEnvironment('PHARMAFLOW_ACCEPTANCE_MODE');
+
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
 
-  await Firebase.initializeApp();
-  FirebaseMessaging.onBackgroundMessage(_firebaseMessagingBackgroundHandler);
+  if (!_acceptanceMode) {
+    await Firebase.initializeApp();
+    FirebaseMessaging.onBackgroundMessage(_firebaseMessagingBackgroundHandler);
+  }
 
   await DatabaseService.instance.initialize();
 
@@ -61,6 +65,7 @@ class _AppBootstrapState extends ConsumerState<_AppBootstrap>
     Future.microtask(() => ref.read(syncServiceProvider).start());
 
     WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (_acceptanceMode) return;
       _runStartupUpdateCheck();
       unawaited(_resetNotificationsForAppOpen());
 
@@ -76,7 +81,7 @@ class _AppBootstrapState extends ConsumerState<_AppBootstrap>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed) {
+    if (!_acceptanceMode && state == AppLifecycleState.resumed) {
       unawaited(_resetNotificationsForAppOpen());
     }
   }
