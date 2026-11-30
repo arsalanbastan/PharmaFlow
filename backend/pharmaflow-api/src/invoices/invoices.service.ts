@@ -146,6 +146,18 @@ export class InvoicesService {
     })), start, end);
   }
 
+  async closedChequeCommitments() {
+    const rows = await this.prisma.cheque.findMany({
+      where: { OR: [
+        { deletedAt: { not: null } },
+        { status: { in: ['CANCELLED', 'Cancelled', 'BOUNCED', 'VOIDED'] } },
+        { clearingStatus: { in: ['CLEARED', 'BOUNCED', 'VOIDED'] } },
+      ] },
+      select: { id: true },
+    });
+    return { chequeIds: rows.map(row => row.id) };
+  }
+
   async accountingCompanies() {
     const rows = await this.prisma.arsenInvoice.findMany({
       where: { isDeletedInArsen: false },
