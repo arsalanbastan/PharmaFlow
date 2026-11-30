@@ -42,6 +42,7 @@ class _InvoiceSettlementPageState extends ConsumerState<InvoiceSettlementPage> {
   final _cashAmountController = TextEditingController();
   final _trackingNumberController = TextEditingController();
   final _discountController = TextEditingController();
+  BigInt _previousDiscount = BigInt.zero;
   final _discountDescriptionController = TextEditingController();
   final _notesController = TextEditingController();
 
@@ -230,10 +231,10 @@ class _InvoiceSettlementPageState extends ConsumerState<InvoiceSettlementPage> {
     for (final controller in <TextEditingController>[
       _chequeAmountController,
       _cashAmountController,
-      _discountController,
     ]) {
       controller.addListener(_amountChanged);
     }
+    _discountController.addListener(_discountChanged);
   }
 
   @override
@@ -241,10 +242,10 @@ class _InvoiceSettlementPageState extends ConsumerState<InvoiceSettlementPage> {
     for (final controller in <TextEditingController>[
       _chequeAmountController,
       _cashAmountController,
-      _discountController,
     ]) {
       controller.removeListener(_amountChanged);
     }
+    _discountController.removeListener(_discountChanged);
     for (final cheque in _extraCheques) { cheque.dispose(); }
     _chequeAmountController.dispose();
     _chequeNumberController.dispose();
@@ -255,6 +256,27 @@ class _InvoiceSettlementPageState extends ConsumerState<InvoiceSettlementPage> {
     _discountDescriptionController.dispose();
     _notesController.dispose();
     super.dispose();
+  }
+
+  void _discountChanged() {
+    final current = _units(_discountController.text) ?? BigInt.zero;
+    final delta = current - _previousDiscount;
+    _previousDiscount = current;
+    if (!mounted || _adjusting) return;
+    if (_autoBalance && _formData != null) {
+      _balancePayments(_formData!);
+    } else if (delta != BigInt.zero && (_useCheque || _useCash)) {
+      // Preserve the manually selected settlement total as far as possible.
+      // A discount reduces actual payment, never increases it.
+      _adjusting = true;
+      try {
+        final controller = _useCheque ? _chequeAmountController : _cashAmountController;
+        final amount = _units(controller.text) ?? BigInt.zero;
+        final revised = amount - delta;
+        _setAmount(controller, revised > BigInt.zero ? revised : BigInt.zero);
+      } finally { _adjusting = false; }
+    }
+    setState(() {});
   }
 
   void _amountChanged() {
@@ -320,8 +342,8 @@ class _InvoiceSettlementPageState extends ConsumerState<InvoiceSettlementPage> {
         if (!identical(controller, _chequeNumberController) && _chequeBankAccountId == bankId) _chequeNumberController.text,
         for (final c in _extraCheques) if (!identical(c.number, controller) && c.bankId == bankId) c.number.text,
       };
-      while (reserved.contains(next.toString())) { next += BigInt.one; }
-      controller.text = next.toString();
+      while (reserved.contains(next.toString().padLeft((latest ?? '').length, '0')) || reserved.contains(next.toString())) { next += BigInt.one; }
+      controller.text = next.toString().padLeft((latest ?? '').length, '0');
     } catch (_) { /* Number remains editable when local history is unavailable. */ }
   }
 
@@ -412,6 +434,17 @@ class _InvoiceSettlementPageState extends ConsumerState<InvoiceSettlementPage> {
     return double.tryParse(controller.text.replaceAll(',', '').trim()) ?? 0;
   }
 
+  BigInt? get _enteredUnits {
+    final amounts = <BigInt?>[
+      if (_useCheque) _units(_chequeAmountController.text),
+      if (_useCheque) for (final c in _extraCheques) _units(c.amount.text),
+      if (_useCash) _units(_cashAmountController.text),
+      _discountController.text.trim().isEmpty ? BigInt.zero : _units(_discountController.text),
+    ];
+    if (amounts.any((a) => a == null)) return null;
+    return amounts.fold(BigInt.zero, (sum,a) => sum + a!);
+  }
+
   double get _enteredTotal =>
       (_useCheque ? _amount(_chequeAmountController) + _extraCheques.fold<double>(0, (sum, c) => sum + _amount(c.amount)) : 0) +
       (_useCash ? _amount(_cashAmountController) : 0) +
@@ -445,6 +478,20 @@ class _InvoiceSettlementPageState extends ConsumerState<InvoiceSettlementPage> {
       return;
     }
 
+    final numbers = <String>{};
+    if (_useCheque) {
+      final entries = [
+        (_chequeBankAccountId, _chequeNumberController.text.trim()),
+        for (final c in _extraCheques) (c.bankId, c.number.text.trim()),
+      ];
+      for (final entry in entries) {
+        final key = '${entry.$1}:${BigInt.tryParse(entry.$2)?.toString() ?? entry.$2}';
+        if (!numbers.add(key)) {
+          ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('شماره چک در یک حساب نباید تکراری باشد.')));
+          return;
+        }
+      }
+    }
     final finalDueDate = _chequeDueDate ?? _automaticDueDate(data);
     if (_useCheque && finalDueDate == null) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -457,12 +504,13 @@ class _InvoiceSettlementPageState extends ConsumerState<InvoiceSettlementPage> {
       ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('اطلاعات همه چک‌ها را تکمیل کنید.')));
       return;
     }
-    final totalRemaining = double.parse(data.totalRemainingAmount);
-    if (_enteredTotal <= 0 || _enteredTotal > totalRemaining) {
+    final totalRemaining = _units(data.totalRemainingAmount)!;
+    final enteredUnits = _enteredUnits;
+    if (enteredUnits == null || enteredUnits <= BigInt.zero || enteredUnits > totalRemaining) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
-            _enteredTotal <= 0
+            enteredUnits == null || enteredUnits <= BigInt.zero
                 ? 'حداقل یک مبلغ برای چک، نقد یا تخفیف وارد کنید.'
                 : 'جمع پرداخت و تخفیف از مانده فاکتورها بیشتر است.',
           ),
@@ -471,8 +519,7 @@ class _InvoiceSettlementPageState extends ConsumerState<InvoiceSettlementPage> {
       return;
     }
 
-    final enteredUnits = _units(_enteredTotal.toStringAsFixed(4));
-    if (enteredUnits == null || _allocationPlan(data, enteredUnits) == null) {
+    if (_allocationPlan(data, enteredUnits) == null) {
       ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('جمع تخصیص فاکتورها یا مبالغ واردشده معتبر نیست.')));
       return;
     }
@@ -767,7 +814,7 @@ class _InvoiceSettlementPageState extends ConsumerState<InvoiceSettlementPage> {
   }
 
   Widget _allocationCard(InvoiceSettlementPreparation data) {
-    final units = _units(_enteredTotal.toStringAsFixed(4));
+    final units = _enteredUnits;
     final plan = units == null ? null : _allocationPlan(data, units);
     return Card(child: Padding(padding: const EdgeInsets.all(12), child: Column(
       crossAxisAlignment: CrossAxisAlignment.stretch, children: [
