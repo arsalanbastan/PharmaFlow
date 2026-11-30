@@ -33,6 +33,7 @@ jobs:
       - run: npm run build
       - run: npx prisma migrate deploy
       - run: npm test -- --runInBand invoices cheques
+      - run: node test/accounting-sales.integration.cjs
   manager:
     runs-on: ubuntu-latest
     defaults:
