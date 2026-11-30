@@ -5,17 +5,31 @@ import '../../../../core/database/database_service.dart';
 import '../../../../data/models/cheque.dart';
 import '../../../../data/repositories/local/local_cheque_repository.dart';
 import '../../../cheques/presentation/providers/active_cheques_provider.dart';
+import '../../../settings/presentation/providers/communication_settings_provider.dart';
+import '../../../../core/network/api_constants.dart';
 import '../../domain/models/commitment_day_summary.dart';
 import '../../domain/models/commitment_company_summary.dart';
 import '../../domain/models/dashboard_summary.dart';
 import '../../domain/models/commitment_period.dart';
 import '../../domain/models/tomorrow_commitment_summary.dart';
 
+final closedChequeCommitmentsProvider = FutureProvider.autoDispose<Set<String>>((ref) async {
+  final client = ref.watch(apiClientProvider);
+  ref.watch(chequeMutationTriggerProvider);
+  final payload = await client.get('${ApiConstants.invoicesEndpoint}/accounting/closed-cheque-commitments');
+  if (payload is! Map || payload['chequeIds'] is! List) {
+    throw StateError('Invalid closed commitment response');
+  }
+  return (payload['chequeIds'] as List).map((id) => id.toString()).toSet();
+});
+
 final dashboardNowProvider = Provider<DateTime>((ref) => DateTime.now());
 
 final dashboardSummaryProvider = FutureProvider<DashboardSummary>((ref) async {
   final lookup = await ref.watch(activeChequeLookupProvider.future);
-  final filtered = commitmentEligibleCheques(lookup.cheques);
+  final closedFuture = ref.watch(closedChequeCommitmentsProvider.future);
+  final closed = await closedFuture;
+  final filtered = commitmentEligibleCheques(lookup.cheques, closedIds: closed);
   final now = ref.watch(dashboardNowProvider);
 
   return DashboardSummary(
@@ -54,10 +68,12 @@ final commitmentDaysByPeriodProvider =
       ref,
       range,
     ) async {
+      final closedFuture = ref.watch(closedChequeCommitmentsProvider.future);
       final cheques = await ref.watch(activeChequesProvider.future);
+      final closed = await closedFuture;
 
       return _commitmentDaysByPeriod(
-        cheques: commitmentEligibleCheques(cheques),
+        cheques: commitmentEligibleCheques(cheques, closedIds: closed),
         startDate: range.startDate,
         endDate: range.endDate,
       );
@@ -89,10 +105,12 @@ final commitmentCompaniesByDayProvider =
       ref,
       range,
     ) async {
+      final closedFuture = ref.watch(closedChequeCommitmentsProvider.future);
       final lookup = await ref.watch(activeChequeLookupProvider.future);
+      final closed = await closedFuture;
 
       return _commitmentCompaniesByDay(
-        cheques: commitmentEligibleCheques(lookup.cheques),
+        cheques: commitmentEligibleCheques(lookup.cheques, closedIds: closed),
         companyNames: lookup.companyNames,
         bankAccountNames: lookup.bankAccountNames,
         dayStart: range.dayStart,
@@ -108,9 +126,11 @@ typedef UnregisteredChequesCardData = ({
 
 final unregisteredChequesCardProvider =
     FutureProvider<UnregisteredChequesCardData>((ref) async {
+      final closedFuture = ref.watch(closedChequeCommitmentsProvider.future);
       final lookup = await ref.watch(activeChequeLookupProvider.future);
+      final closed = await closedFuture;
 
-      final cheques = lookup.cheques
+      final cheques = commitmentEligibleCheques(lookup.cheques, closedIds: closed)
           .where((cheque) => !cheque.isRegisteredInSayad)
           .toList(growable: false);
 
@@ -154,9 +174,9 @@ const List<String> _jalaliMonthNames = <String>[
   'اسفند',
 ];
 
-List<Cheque> commitmentEligibleCheques(List<Cheque> cheques) {
+List<Cheque> commitmentEligibleCheques(List<Cheque> cheques, {Set<String> closedIds = const {}}) {
   return cheques
-      .where((cheque) => cheque.status != ChequeStatus.cancelled)
+      .where((cheque) => cheque.status != ChequeStatus.cancelled && !closedIds.contains(cheque.serverUuid))
       .toList(growable: false);
 }
 
