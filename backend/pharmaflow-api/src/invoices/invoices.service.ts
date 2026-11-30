@@ -13,7 +13,8 @@ import {
   enqueueChequeCreatedPush,
 } from '../push/push-outbox.service';
 import { CreateInvoiceSettlementDto } from './dto/create-invoice-settlement.dto';
-import { invoiceDueDate } from './invoice-due-date';
+import { invoiceDueDate, sourceDateToIso } from './invoice-due-date';
+import { fiscalPurchaseSummary } from './fiscal-purchase-summary';
 import { weightedMaturity } from './settlement-maturity';
 import { manualAllocation, proportionalAllocation } from './settlement-allocation';
 
@@ -114,6 +115,34 @@ export class InvoicesService {
       totalCount,
       totalPages,
     };
+  }
+
+  async accountingSummary(companyId: string, yearText: string) {
+    if (!UUID_PATTERN.test(companyId) || !/^\d{4}$/.test(yearText)) throw new BadRequestException('Invalid company or fiscal year.');
+    const year = Number(yearText);
+    if (year < 1300 || year >= 1500) throw new BadRequestException('Invalid fiscal year.');
+    const start = sourceDateToIso(year + '/01/01')!;
+    const end = sourceDateToIso((year + 1) + '/01/01')!;
+    const civilDate = (date: Date) => new Intl.DateTimeFormat('en-CA', {timeZone: 'Asia/Tehran', year: 'numeric', month: '2-digit', day: '2-digit'}).formatToParts(date);
+    const dateString = (date: Date) => {
+      const parts = civilDate(date);
+      return ['year','month','day'].map(key => parts.find(part => part.type === key)!.value).join('-');
+    };
+    const rows = await this.prisma.arsenInvoice.findMany({
+      where: { companyId, isDeletedInArsen: false },
+      select: {
+        id: true, invoiceDate: true, factorDocType: true, factorPayablePrice: true,
+        chequeAllocations: { where: { cheque: { deletedAt: null, OR: [{status: null}, {status: {notIn: ['CANCELLED', 'BOUNCED', 'VOIDED']}}] } }, select: { amount: true, cheque: {select: {chequeDate: true}} } },
+        cashPaymentAllocations: { where: { cashPayment: {deletedAt: null} }, select: {amount: true, cashPayment: {select: {paymentDate: true}}} },
+        discountAllocations: {select: {amount: true, createdAt: true}},
+      },
+    });
+    return fiscalPurchaseSummary(rows.map(row => ({
+      ...row,
+      cash: row.cashPaymentAllocations.map(a => ({amount: a.amount, date: dateString(a.cashPayment.paymentDate)})),
+      cheques: row.chequeAllocations.map(a => ({amount: a.amount, date: dateString(a.cheque.chequeDate)})),
+      discounts: row.discountAllocations.map(a => ({amount: a.amount, date: dateString(a.createdAt)})),
+    })), start, end);
   }
 
   async accountingCompanies() {
