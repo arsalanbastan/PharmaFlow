@@ -547,7 +547,22 @@ export class InvoicesService {
       ? weightedMaturity(maturityEntries.map(entry => ({ amount: entry.amount, date: entry.date! })))
       : null;
 
+    const companyId = invoices[0].company.id;
+    const [oldCheques, oldCash] = await Promise.all([
+      this.prisma.cheque.findMany({where:{companyId,deletedAt:null,AND:[
+        {OR:[{clearingStatus:null},{clearingStatus:{notIn:['BOUNCED','VOIDED']}}]},
+        {OR:[{status:null},{status:{notIn:['CANCELLED','Cancelled','BOUNCED','VOIDED']}}]},
+      ]},select:{id:true,amount:true,chequeNumber:true,chequeDate:true,dueDate:true,invoiceAllocations:{select:{amount:true}}}}),
+      this.prisma.cashPayment.findMany({where:{companyId,deletedAt:null},select:{id:true,amount:true,paymentDate:true,trackingNumber:true,invoiceAllocations:{select:{amount:true}}}}),
+    ]);
+    const available = (p: {amount: Prisma.Decimal; invoiceAllocations: {amount: Prisma.Decimal}[]}) =>
+      p.amount.minus(p.invoiceAllocations.reduce((sum,a)=>sum.plus(a.amount),new Prisma.Decimal(0)));
+    const existingPayments = [
+      ...oldCheques.map(p=>({paymentId:p.id,kind:'CHEQUE',reference:p.chequeNumber,date:p.chequeDate,dueDate:p.dueDate,amount:p.amount.toString(),available:available(p).toString()})),
+      ...oldCash.map(p=>({paymentId:p.id,kind:'CASH',reference:p.trackingNumber,date:p.paymentDate,dueDate:null,amount:p.amount.toString(),available:available(p).toString()})),
+    ].filter(p=>new Prisma.Decimal(p.available).gt(0)).sort((a,b)=>a.date.getTime()-b.date.getTime());
     return {
+      existingPayments,
       weightedDueDate,
       missingDueDateInvoiceIds,
       company: invoices[0].company,
@@ -615,7 +630,19 @@ export class InvoicesService {
       : null;
     const cashAmount = new Prisma.Decimal(dto.cash?.amount ?? 0);
     const discountAmount = new Prisma.Decimal(dto.discountAmount ?? 0);
-    const requestedTotal = chequeAmount.plus(cashAmount).plus(discountAmount);
+    const existingPayments = dto.existingPayments ?? [];
+    const paymentKeys = new Set<string>();
+    for (const p of existingPayments) {
+      const key = p.kind+':'+p.paymentId;
+      if (!UUID_PATTERN.test(p.paymentId) || !['CHEQUE','CASH'].includes(p.kind) || paymentKeys.has(key) ||
+          !Number.isFinite(p.amount) || p.amount<=0 || new Prisma.Decimal(p.amount).decimalPlaces()>4) {
+        throw new BadRequestException('Invalid or duplicate existing payment.');
+      }
+      paymentKeys.add(key);
+    }
+    if (existingPayments.length && !requestId) throw new BadRequestException('Existing payment allocation requires a request ID.');
+    const existingAmount = existingPayments.reduce((sum,p)=>sum.plus(p.amount),new Prisma.Decimal(0));
+    const requestedTotal = chequeAmount.plus(cashAmount).plus(discountAmount).plus(existingAmount);
 
     if (requestedTotal.lte(0)) {
       throw new BadRequestException(
@@ -690,6 +717,47 @@ export class InvoicesService {
 
         const chequeIds: string[] = [];
         let cashPaymentId: string | null = null;
+
+        // Lock original instruments in deterministic order. Serializable isolation
+        // protects concurrent allocation attempts; no new payment is created here.
+        const existingAllocations: {kind:string;paymentId:string;invoiceId:string;amount:string}[] = [];
+        for (const p of [...existingPayments].sort((a,b)=>(a.kind+':'+a.paymentId).localeCompare(b.kind+':'+b.paymentId))) {
+          const amount = new Prisma.Decimal(p.amount);
+          const companyId = invoices[0].company.id;
+          if (p.kind === 'CHEQUE') {
+            await tx.$queryRaw`SELECT "id" FROM "cheques" WHERE "id"::text = ${p.paymentId} FOR UPDATE`;
+            const original = await tx.cheque.findFirst({where:{id:p.paymentId,companyId,deletedAt:null,AND:[
+              {OR:[{clearingStatus:null},{clearingStatus:{notIn:['BOUNCED','VOIDED']}}]},
+              {OR:[{status:null},{status:{notIn:['CANCELLED','Cancelled','BOUNCED','VOIDED']}}]},
+            ]},select:{amount:true,invoiceAllocations:{select:{amount:true}}}});
+            if (!original || original.amount.minus(original.invoiceAllocations.reduce((sum,a)=>sum.plus(a.amount),new Prisma.Decimal(0))).lt(amount))
+              throw new ConflictException('Existing cheque credit is unavailable or insufficient.');
+            const allocations = this.allocateAmount(amount,invoices,remainingByInvoice);
+            for (const a of allocations) {
+              await tx.chequeInvoiceAllocation.upsert({
+                where:{invoiceId_chequeId:{invoiceId:a.invoiceId,chequeId:p.paymentId}},
+                create:{invoiceId:a.invoiceId,chequeId:p.paymentId,amount:a.amount},
+                update:{amount:{increment:a.amount}},
+              });
+              existingAllocations.push({kind:p.kind,paymentId:p.paymentId,invoiceId:a.invoiceId,amount:a.amount.toString()});
+            }
+          } else {
+            await tx.$queryRaw`SELECT "id" FROM "cash_payments" WHERE "id"::text = ${p.paymentId} FOR UPDATE`;
+            const original = await tx.cashPayment.findFirst({where:{id:p.paymentId,companyId,deletedAt:null},
+              select:{amount:true,invoiceAllocations:{select:{amount:true}}}});
+            if (!original || original.amount.minus(original.invoiceAllocations.reduce((sum,a)=>sum.plus(a.amount),new Prisma.Decimal(0))).lt(amount))
+              throw new ConflictException('Existing cash credit is unavailable or insufficient.');
+            const allocations = this.allocateAmount(amount,invoices,remainingByInvoice);
+            for (const a of allocations) {
+              await tx.cashPaymentInvoiceAllocation.upsert({
+                where:{invoiceId_cashPaymentId:{invoiceId:a.invoiceId,cashPaymentId:p.paymentId}},
+                create:{invoiceId:a.invoiceId,cashPaymentId:p.paymentId,amount:a.amount},
+                update:{amount:{increment:a.amount}},
+              });
+              existingAllocations.push({kind:p.kind,paymentId:p.paymentId,invoiceId:a.invoiceId,amount:a.amount.toString()});
+            }
+          }
+        }
 
         for (const cheque of cheques) {
           const amount = new Prisma.Decimal(cheque.amount);
@@ -782,6 +850,8 @@ export class InvoicesService {
           chequeAmount: chequeAmount.toString(),
           cashAmount: cashAmount.toString(),
           discountAmount: discountAmount.toString(),
+          existingPaymentAmount: existingAmount.toString(),
+          existingAllocations,
           settledAmount: requestedTotal.toString(),
           allocationOrder: dto.allocationOrder ?? null,
           invoiceBalances: invoices.map(invoice => ({ invoiceId: invoice.id, remainingAmount: initialBalances.get(invoice.id)!.minus(allocatedBalances.get(invoice.id)!.minus(remainingByInvoice.get(invoice.id)!)).toString() })),
