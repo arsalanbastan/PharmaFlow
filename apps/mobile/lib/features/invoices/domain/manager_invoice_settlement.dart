@@ -37,6 +37,7 @@ class InvoiceSettlementItem {
     required this.paidAmount,
     required this.discountAmount,
     required this.remainingAmount,
+    this.dueDate,
   });
 
   final String id;
@@ -46,12 +47,14 @@ class InvoiceSettlementItem {
   final String paidAmount;
   final String discountAmount;
   final String remainingAmount;
+  final String? dueDate;
 
   factory InvoiceSettlementItem.fromJson(Map<String, dynamic> json) {
     return InvoiceSettlementItem(
       id: _requiredText(json['id'], 'invoice.id'),
       invoiceNumber: _optionalText(json['invoiceNumber']),
       invoiceDate: _optionalText(json['invoiceDate']),
+      dueDate: _optionalText(json['dueDate']),
       factorPayablePrice: _requiredDecimal(
         json['factorPayablePrice'],
         'factorPayablePrice',
@@ -75,12 +78,14 @@ class InvoiceSettlementPreparation {
     required this.invoices,
     required this.totalRemainingAmount,
     required this.bankAccounts,
+    this.weightedDueDate,
   });
 
   final ManagerInvoiceCompany company;
   final List<InvoiceSettlementItem> invoices;
   final String totalRemainingAmount;
   final List<InvoiceSettlementBankAccount> bankAccounts;
+  final String? weightedDueDate;
 
   factory InvoiceSettlementPreparation.fromJson(Map<String, dynamic> json) {
     final rawCompany = json['company'];
@@ -95,6 +100,7 @@ class InvoiceSettlementPreparation {
 
     return InvoiceSettlementPreparation(
       company: ManagerInvoiceCompany.fromJson(rawCompany),
+      weightedDueDate: _optionalText(json['weightedDueDate']),
       invoices: rawInvoices
           .map(
             (raw) =>
