@@ -251,6 +251,7 @@ model SalesInvoice {
   buyerCompanyId String? @db.Uuid
   buyerCompany Company? @relation(fields: [buyerCompanyId], references: [id], onDelete: Restrict)
   settlementMode String @default("UNSPECIFIED")
+  accountingRequestHash String? @db.VarChar(64)
   buyerName String
   buyerNationalId String?
   buyerPhone String?
