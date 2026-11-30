@@ -7,6 +7,14 @@ import '../../../cheques/presentation/utils/cheque_input_formatters.dart';
 import '../../data/manager_invoices_repository.dart';
 import '../../domain/manager_invoice_settlement.dart';
 
+class _ExtraCheque {
+  final amount = TextEditingController();
+  final number = TextEditingController();
+  String? bankId;
+  Jalali? due;
+  void dispose() { amount.dispose(); number.dispose(); }
+}
+
 class InvoiceSettlementPage extends StatefulWidget {
   const InvoiceSettlementPage({
     required this.invoiceIds,
@@ -41,6 +49,7 @@ class _InvoiceSettlementPageState extends State<InvoiceSettlementPage> {
   Jalali _chequeDate = Jalali.now();
   Jalali? _chequeDueDate;
   int _graceDays = 0;
+  final _extraCheques = <_ExtraCheque>[];
 
   BigInt? _units(String value) {
     final match = RegExp(r'^(\d+)(?:\.(\d{1,4}))?$').firstMatch(value.replaceAll(',', '').trim());
@@ -57,7 +66,10 @@ class _InvoiceSettlementPageState extends State<InvoiceSettlementPage> {
   Jalali? _computedMaturity(InvoiceSettlementPreparation data) {
     if (!_useCheque) return null;
     final cash = _useCash ? _units(_cashAmountController.text) : BigInt.zero;
-    final cheque = _units(_chequeAmountController.text);
+    final firstCheque = _units(_chequeAmountController.text);
+    final extras = _extraCheques.map((c) => _units(c.amount.text)).toList();
+    if (firstCheque == null || extras.any((a) => a == null)) return null;
+    final cheque = extras.fold(firstCheque, (sum, a) => sum + a!);
     final discount = _discountController.text.trim().isEmpty ? BigInt.zero : _units(_discountController.text);
     final total = _units(data.totalRemainingAmount);
     if (cash == null || cheque == null || discount == null || total == null ||
@@ -124,6 +136,7 @@ class _InvoiceSettlementPageState extends State<InvoiceSettlementPage> {
     ]) {
       controller.removeListener(_amountChanged);
     }
+    for (final cheque in _extraCheques) { cheque.dispose(); }
     _chequeAmountController.dispose();
     _chequeNumberController.dispose();
     _cashAmountController.dispose();
@@ -145,7 +158,7 @@ class _InvoiceSettlementPageState extends State<InvoiceSettlementPage> {
   }
 
   double get _enteredTotal =>
-      (_useCheque ? _amount(_chequeAmountController) : 0) +
+      (_useCheque ? _amount(_chequeAmountController) + _extraCheques.fold<double>(0, (sum, c) => sum + _amount(c.amount)) : 0) +
       (_useCash ? _amount(_cashAmountController) : 0) +
       _amount(_discountController);
 
@@ -189,6 +202,10 @@ class _InvoiceSettlementPageState extends State<InvoiceSettlementPage> {
       return;
     }
 
+    if (_useCheque && _extraCheques.any((c) => c.due == null || c.bankId == null || _amount(c.amount) <= 0 || c.number.text.trim().isEmpty)) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('اطلاعات همه چک‌ها را تکمیل کنید.')));
+      return;
+    }
     final totalRemaining = double.parse(data.totalRemainingAmount);
     if (_enteredTotal <= 0 || _enteredTotal > totalRemaining) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -209,7 +226,7 @@ class _InvoiceSettlementPageState extends State<InvoiceSettlementPage> {
         'invoiceIds': widget.invoiceIds,
         'allocationOrder': 'OLDEST_DUE_FIRST',
         if (_useCheque)
-          'cheque': <String, dynamic>{
+          'cheques': <Map<String, dynamic>>[<String, dynamic>{
             'amount': _amount(_chequeAmountController),
             'bankAccountId': _chequeBankAccountId,
             'chequeNumber': _chequeNumberController.text.trim(),
@@ -217,6 +234,13 @@ class _InvoiceSettlementPageState extends State<InvoiceSettlementPage> {
             if (finalDueDate != null)
               'dueDate': finalDueDate.toDateTime().toIso8601String(),
           },
+          for (final c in _extraCheques) <String, dynamic>{
+            'amount': _amount(c.amount),
+            'bankAccountId': c.bankId,
+            'chequeNumber': c.number.text.trim(),
+            'chequeDate': _chequeDate.toDateTime().toIso8601String(),
+            'dueDate': c.due!.toDateTime().toIso8601String(),
+          }],
         if (_useCash)
           'cash': <String, dynamic>{
             'amount': _amount(_cashAmountController),
@@ -356,6 +380,18 @@ class _InvoiceSettlementPageState extends State<InvoiceSettlementPage> {
           ),
           if (_useCheque) ...[
             _chequeFields(data.bankAccounts, data),
+            for (final c in _extraCheques) _extraChequeFields(c, data),
+            OutlinedButton.icon(
+              onPressed: _saving || _extraCheques.length >= 99 ? null : () {
+                final c = _ExtraCheque();
+                c.amount.addListener(_amountChanged);
+                setState(() => _extraCheques.add(c));
+              },
+              icon: const Icon(Icons.add),
+              label: const Text('افزودن چک جدید'),
+            ),
+            if (_extraCheques.isNotEmpty)
+              Text('رأس مجموع چک‌ها: ${_combinedMaturity(data) == null ? "—" : _formatJalali(_combinedMaturity(data)!)}'),
             Card(child: Padding(padding: const EdgeInsets.all(12), child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
@@ -456,6 +492,49 @@ class _InvoiceSettlementPageState extends State<InvoiceSettlementPage> {
         ],
       ),
     );
+  }
+
+  Jalali? _combinedMaturity(InvoiceSettlementPreparation data) {
+    final dates = [_chequeDueDate ?? _automaticDueDate(data), ..._extraCheques.map((c) => c.due)];
+    final amounts = [_units(_chequeAmountController.text), ..._extraCheques.map((c) => _units(c.amount.text))];
+    var total = BigInt.zero;
+    var moment = BigInt.zero;
+    for (var i = 0; i < dates.length; i++) {
+      final date = dates[i];
+      final amount = amounts[i];
+      if (date == null || amount == null || amount <= BigInt.zero) return null;
+      final civil = date.toDateTime();
+      total += amount;
+      moment += amount * BigInt.from(DateTime.utc(civil.year, civil.month, civil.day).millisecondsSinceEpoch ~/ 86400000);
+    }
+    if (total == BigInt.zero) return null;
+    final rounded = (moment * BigInt.from(2) + total) ~/ (total * BigInt.from(2));
+    return Jalali.fromDateTime(DateTime.fromMillisecondsSinceEpoch(rounded.toInt() * 86400000, isUtc: true));
+  }
+
+  Widget _extraChequeFields(_ExtraCheque c, InvoiceSettlementPreparation data) {
+    return Card(child: Padding(padding: const EdgeInsets.all(12), child: Column(children: [
+      Row(children: [
+        Expanded(child: Text('چک شماره ${_extraCheques.indexOf(c) + 2}')),
+        IconButton(icon: const Icon(Icons.delete_outline), onPressed: _saving ? null : () {
+          setState(() => _extraCheques.remove(c));
+          c.amount.removeListener(_amountChanged);
+          // Dispose after the fields have been removed from the widget tree.
+          WidgetsBinding.instance.addPostFrameCallback((_) => c.dispose());
+        }),
+      ]),
+      _amountField(controller: c.amount, label: 'مبلغ چک (ریال)', isRequired: true),
+      const SizedBox(height: 8),
+      TextFormField(controller: c.number, decoration: const InputDecoration(labelText: 'شماره چک', border: OutlineInputBorder()),
+        validator: (v) => v == null || v.trim().isEmpty ? 'شماره چک را وارد کنید' : null),
+      const SizedBox(height: 8),
+      _bankField(accounts: data.bankAccounts, value: c.bankId, label: 'حساب صادرکننده چک', onChanged: (v) => setState(() => c.bankId = v)),
+      _dateButton(label: 'سررسید چک', value: c.due, onPressed: () async {
+        final picked = await PharmaFlowDatePicker.show(context: context, initialDate: c.due ?? _automaticDueDate(data) ?? _chequeDate,
+          firstDate: Jalali(1390, 1, 1), lastDate: Jalali(1450, 12, 29));
+        if (mounted && picked != null && _extraCheques.contains(c)) setState(() => c.due = picked);
+      }),
+    ])));
   }
 
   Widget _chequeFields(List<InvoiceSettlementBankAccount> accounts, InvoiceSettlementPreparation data) {
