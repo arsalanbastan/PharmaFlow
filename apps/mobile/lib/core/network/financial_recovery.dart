@@ -14,6 +14,9 @@ class FinancialRecovery {
     endpoint == '/invoices/settlement' || endpoint == '/sales-invoices/company' ||
     RegExp(r'^/invoices/accounting/companies/[0-9a-fA-F-]{36}/(receivables|offsets)$').hasMatch(endpoint);
 
+  static const legacyKey = 'pharmaflow_pending_invoice_settlement_v1';
+  Future<bool> hasLegacySettlement() async => await _storage.read(key:legacyKey) != null;
+
   Future<Map<String,dynamic>?> pending() async {
     final raw = await _storage.read(key:_key);
     if (raw == null) return null;
@@ -31,6 +34,7 @@ class FinancialRecovery {
     _busy = true;
     try {
       if (!_allowed(endpoint)) throw ArgumentError('Unsupported recovery endpoint.');
+      if (await hasLegacySettlement()) throw StateError('Legacy settlement requires manual reconciliation before new operations.');
       final existing = await pending();
       final record = {'scope':client.financialRecoveryScope,'endpoint':endpoint,'body':body};
       if (existing != null && jsonEncode(existing) != jsonEncode(record)) {
