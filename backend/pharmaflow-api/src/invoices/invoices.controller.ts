@@ -69,6 +69,11 @@ export class InvoicesController {
     return this.invoices.accountingCompanies();
   }
 
+  @Get(':id/settlement-history')
+  settlementHistory(@Param('id') id: string) {
+    return this.invoices.settlementHistory(id);
+  }
+
   @Get(':id')
   findOne(@Param('id') id: string) {
     return this.invoices.findOne(id);
