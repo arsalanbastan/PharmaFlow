@@ -1,11 +1,16 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shamsi_date/shamsi_date.dart';
 
 import '../../../../shared/widgets/date_picker/pharmaflow_date_picker.dart';
 import '../../../cheques/presentation/utils/cheque_input_formatters.dart';
 import '../../data/manager_invoices_repository.dart';
 import '../../domain/manager_invoice_settlement.dart';
+import '../../domain/settlement_period_capacity.dart';
+import '../../../cheques/presentation/providers/active_cheques_provider.dart';
+import '../../../dashboard/presentation/providers/dashboard_provider.dart';
+import '../../../settings/presentation/providers/app_preferences_provider.dart';
 
 class _ExtraCheque {
   final amount = TextEditingController();
@@ -15,7 +20,7 @@ class _ExtraCheque {
   void dispose() { amount.dispose(); number.dispose(); }
 }
 
-class InvoiceSettlementPage extends StatefulWidget {
+class InvoiceSettlementPage extends ConsumerStatefulWidget {
   const InvoiceSettlementPage({
     required this.invoiceIds,
     required this.repository,
@@ -26,10 +31,10 @@ class InvoiceSettlementPage extends StatefulWidget {
   final ManagerInvoicesRepository repository;
 
   @override
-  State<InvoiceSettlementPage> createState() => _InvoiceSettlementPageState();
+  ConsumerState<InvoiceSettlementPage> createState() => _InvoiceSettlementPageState();
 }
 
-class _InvoiceSettlementPageState extends State<InvoiceSettlementPage> {
+class _InvoiceSettlementPageState extends ConsumerState<InvoiceSettlementPage> {
   final _formKey = GlobalKey<FormState>();
   final _chequeAmountController = TextEditingController();
   final _chequeNumberController = TextEditingController();
@@ -380,6 +385,7 @@ class _InvoiceSettlementPageState extends State<InvoiceSettlementPage> {
           ),
           if (_useCheque) ...[
             _chequeFields(data.bankAccounts, data),
+            _capacityCard(data),
             for (final c in _extraCheques) _extraChequeFields(c, data),
             OutlinedButton.icon(
               onPressed: _saving || _extraCheques.length >= 99 ? null : () {
@@ -492,6 +498,57 @@ class _InvoiceSettlementPageState extends State<InvoiceSettlementPage> {
         ],
       ),
     );
+  }
+
+  Widget _capacityCard(InvoiceSettlementPreparation data) {
+    final active = ref.watch(activeChequesProvider);
+    final settings = ref.watch(appPreferencesProvider);
+    if (active.isLoading || settings.isLoading) return const Text('در حال بررسی ظرفیت دوره‌ها...');
+    if (active.hasError || settings.hasError || active.valueOrNull == null || settings.valueOrNull == null) {
+      return const Text('ظرفیت دوره‌ها در دسترس نیست؛ اطلاعات تعهدات را بررسی کنید.');
+    }
+    final existing = commitmentEligibleCheques(active.valueOrNull!).map((c) =>
+      PlannedChequeCommitment(c.dueDate, c.amountRial)).toList();
+    final thresholds = settings.valueOrNull!.thresholds;
+    final target = _automaticDueDate(data);
+    final first = _chequeDueDate ?? target;
+    final planned = <PlannedChequeCommitment>[
+      if (first != null && _amount(_chequeAmountController) > 0)
+        PlannedChequeCommitment(first.toDateTime(), _amount(_chequeAmountController).round()),
+      for (final c in _extraCheques)
+        if (c.due != null && _amount(c.amount) > 0)
+          PlannedChequeCommitment(c.due!.toDateTime(), _amount(c.amount).round()),
+    ];
+    final periods = settlementPeriodCapacity(existing: existing, planned: planned, limit: thresholds.red);
+    return Card(child: Padding(padding: const EdgeInsets.all(12), child: Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const Text('ظرفیت دوره‌های پرداخت', style: TextStyle(fontWeight: FontWeight.bold)),
+        const Text('بر اساس چک‌های همگام‌شده روی دستگاه؛ سقف هشدار تنظیمات داشبورد.'),
+        for (final p in periods) ...[
+          const Divider(),
+          Text('${_formatJalali(Jalali.fromDateTime(p.start))} تا ${_formatJalali(Jalali.fromDateTime(p.end).addDays(-1))}'),
+          Text('تعهد قبلی: ${_formatMoney(p.existing.toDouble())} ریال'),
+          Text('چک‌های جدید: ${_formatMoney(p.planned.toDouble())} ریال'),
+          Text('جمع پس از ثبت: ${_formatMoney(p.projected.toDouble())} ریال'),
+          LinearProgressIndicator(value: (p.projected / p.limit).clamp(0.0, 1.0).toDouble(),
+            color: p.projected >= thresholds.orange ? Colors.red : p.projected >= thresholds.green ? Colors.orange : Colors.green),
+          Text(p.remaining < 0
+            ? 'مازاد سقف: ${_formatMoney((-p.remaining).toDouble())} ریال'
+            : 'ظرفیت باقی‌مانده: ${_formatMoney(p.remaining.toDouble())} ریال',
+            style: TextStyle(color: p.remaining < 0 ? Colors.red : null)),
+        ],
+        if (target != null) ...[
+          const Divider(),
+          const Text('سررسیدهای پیشنهادی چک اول (با تأیید شرکت)'),
+          Wrap(spacing: 6, children: [
+            for (final date in nearbyCommitmentDates(target))
+              OutlinedButton(onPressed: _saving ? null : () => setState(() => _chequeDueDate = date),
+                child: Text(_formatJalali(date))),
+          ]),
+        ],
+      ],
+    )));
   }
 
   Jalali? _combinedMaturity(InvoiceSettlementPreparation data) {
