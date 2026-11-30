@@ -66,6 +66,16 @@ class InvoiceSettlementCashDto {
   description?: string;
 }
 
+class ManualInvoiceAllocationDto {
+  @IsUUID('4')
+  invoiceId: string;
+
+  @Type(() => Number)
+  @IsNumber({ maxDecimalPlaces: 4 })
+  @Min(0)
+  amount: number;
+}
+
 export class CreateInvoiceSettlementDto {
   @IsArray()
   @ArrayMinSize(1)
@@ -74,8 +84,15 @@ export class CreateInvoiceSettlementDto {
   invoiceIds: string[];
 
   @IsOptional()
-  @IsIn(['OLDEST_DUE_FIRST'])
-  allocationOrder?: 'OLDEST_DUE_FIRST';
+  @IsIn(['OLDEST_DUE_FIRST', 'PROPORTIONAL', 'MANUAL'])
+  allocationOrder?: 'OLDEST_DUE_FIRST' | 'PROPORTIONAL' | 'MANUAL';
+
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(200)
+  @ValidateNested({ each: true })
+  @Type(() => ManualInvoiceAllocationDto)
+  manualAllocations?: ManualInvoiceAllocationDto[];
 
   @IsOptional()
   @ValidateNested()
