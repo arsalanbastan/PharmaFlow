@@ -46,7 +46,7 @@ class _ReceivablesPageState extends State<ReceivablesPage> {
     appBar: AppBar(title: Text('دفتر مطالبات ${widget.companyName}'),
       leading: IconButton(icon: const Icon(Icons.arrow_back), onPressed: () => Navigator.pop(context,_changed))),
     body: Column(children: [
-      const Padding(padding: EdgeInsets.all(12), child: Text('فقط اسناد تأییدشده دستی؛ فاکتورهای فروش قبلی خودکار وارد نشده‌اند.')),
+      const Padding(padding: EdgeInsets.all(12), child: Text('اسناد دستی، فروش نسیه شرکتی و تهاتر؛ فروش‌های قدیمی خودکار وارد نشده‌اند.')),
       Wrap(spacing: 8, children: [
         FilledButton(onPressed: () => _add('RECEIVABLE'), child: const Text('ثبت مطالبه')),
         OutlinedButton(onPressed: () => _add('RECEIPT'), child: const Text('ثبت دریافت وجه')),
@@ -59,8 +59,12 @@ class _ReceivablesPageState extends State<ReceivablesPage> {
         return ListView.builder(itemCount: rows.length, itemBuilder: (_,i) {
           final row = rows[i];
           return Card(child: ListTile(
-            title: Text(row['kind'] == 'RECEIVABLE' ? 'مطالبه' : 'دریافت وجه'),
-            subtitle: Text('${_date(row['effectiveDate'])} | ${row['reference']}\n${row['description']}'),
+            title: Text(switch(row['kind']) {'RECEIVABLE'=>'مطالبه','OFFSET'=>'تهاتر',_=>'دریافت وجه'}),
+            subtitle: Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
+              Text('${_date(row['effectiveDate'])} | ${row['reference']}\n${row['description']}'),
+              for(final allocation in (row['allocations'] as List? ?? []))
+                Text('فاکتور ${allocation['invoice']['invoiceNumber'] ?? allocation['invoice']['arsenFactorId']} — ${allocation['amount']} ریال'),
+            ]),
             trailing: Text('${row['amount']} ریال'),
           ));
         });
