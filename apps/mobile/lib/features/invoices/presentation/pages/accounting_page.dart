@@ -9,6 +9,7 @@ import '../../data/manager_invoices_repository.dart';
 import '../../domain/manager_invoice.dart';
 import 'invoice_settlement_page.dart';
 import 'invoices_page.dart';
+import 'receivables_page.dart';
 
 class AccountingPage extends ConsumerStatefulWidget {
   const AccountingPage({super.key});
@@ -107,9 +108,12 @@ class _AccountingPageState extends ConsumerState<AccountingPage> {
   }
 
   BigInt _units(String? text) {
-    final parts = (text ?? '0').split('.');
-    return BigInt.parse(parts[0]) * BigInt.from(10000) +
+    final raw = text ?? '0';
+    final negative = raw.startsWith('-');
+    final parts = (negative ? raw.substring(1) : raw).split('.');
+    final units = BigInt.parse(parts[0]) * BigInt.from(10000) +
       BigInt.parse((parts.length > 1 ? parts[1] : '').padRight(4,'0'));
+    return negative ? -units : units;
   }
   String _money(BigInt n) {
     final digits = (n ~/ BigInt.from(10000)).toString();
@@ -158,6 +162,14 @@ class _AccountingPageState extends ConsumerState<AccountingPage> {
     });
     return rows;
   }
+  Future<void> _openReceivables() async {
+    final company = _company;
+    if (company == null) return;
+    final name = _companies.firstWhere((c) => c.id == company).name;
+    await Navigator.of(context).push(MaterialPageRoute(builder: (_) =>
+      ReceivablesPage(companyId: company, companyName: name, repository: _repository)));
+    if (mounted) await _load();
+  }
   Future<void> _settle() async {
     if (_selected.isEmpty) return;
     final done = await Navigator.of(context).push<bool>(MaterialPageRoute(builder: (_) =>
@@ -193,11 +205,17 @@ class _AccountingPageState extends ConsumerState<AccountingPage> {
               Text('مانده فعلی سنوات قبل: ${money('currentPriorYearPayable')} ریال'),
               Text('تعداد فاکتورهای باز فعلی: ${summary['currentUnpaidCount']}'),
               Text('آخرین پرداخت تخصیص‌یافته: ${_date(summary['latestPaymentDate']?.toString())}'),
-              if (summary['receivable'] == null) const Text('مطالبات فروش: اطلاعات وصول موجود نیست'),
+              if (summary['receivable'] != null) ...[
+                Text('مانده مطالبات ثبت‌شده: ${money('receivable')} ریال'),
+                Text('دریافت طی سال: ${money('receipts')} ریال'),
+                Text('خالص حساب ثبت‌شده: ${money('recordedNetPayable')} ریال'),
+                const Text('مطالبات فقط بر اساس دفتر دستی؛ اسناد قدیمی خودکار وارد نشده‌اند.'),
+              ] else const Text('مطالبات فروش: اطلاعات وصول موجود نیست'),
               if (summary['unclassifiedInvoiceCount'] != 0) Text('اسناد ناقص: ${summary['unclassifiedInvoiceCount']}'),
               const Text('بازسازی بر اساس تخصیص‌های فعال فعلی؛ نه مانده قطعی دفتر کل.'),
             ],
           ]))),
+          if (_company != null) OutlinedButton.icon(onPressed: _openReceivables, icon: const Icon(Icons.receipt_long), label: const Text('دفتر مطالبات و دریافت‌ها')),
           SwitchListTile(dense: true, title: const Text('نمایش فاکتورهای باز سنوات قبل'), value: _includeCarry,
             onChanged: (v) => setState(() { _includeCarry = v; if (!v) _selected.removeWhere((id) => (_summary?['carryInvoiceIds'] as List? ?? []).contains(id)); })),
           Row(children:[
