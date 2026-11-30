@@ -12,7 +12,7 @@ class FinancialRecovery {
 
   bool _allowed(String endpoint) =>
     endpoint == '/invoices/settlement' || endpoint == '/sales-invoices/company' ||
-    RegExp(r'^/invoices/accounting/companies/[0-9a-fA-F-]{36}/(receivables|offsets)$').hasMatch(endpoint);
+    RegExp(r'^/invoices/accounting/companies/[0-9a-fA-F-]{36}/(receivables|offsets|opening-adjustments)$').hasMatch(endpoint);
 
   static const legacyKey = 'pharmaflow_pending_invoice_settlement_v1';
   Future<bool> hasLegacySettlement() async => await _storage.read(key:legacyKey) != null;
