@@ -40,6 +40,15 @@ class ManagerInvoicesRepository {
     return ManagerInvoicePage.fromJson(payload);
   }
 
+  Future<Map<String, dynamic>> accountingSummary(String companyId, int year) async {
+    final payload = await _apiClient.get(
+      '${ApiConstants.invoicesEndpoint}/accounting/summary',
+      queryParameters: {'companyId': companyId, 'year': year.toString()},
+    );
+    if (payload is! Map<String, dynamic>) throw const ApiDecodingException('Invalid fiscal summary.');
+    return payload;
+  }
+
   Future<List<ManagerInvoiceCompany>> accountingCompanies() async {
     final payload = await _apiClient.get('${ApiConstants.invoicesEndpoint}/accounting/companies');
     if (payload is! List) throw const ApiDecodingException('Invalid accounting companies.');
