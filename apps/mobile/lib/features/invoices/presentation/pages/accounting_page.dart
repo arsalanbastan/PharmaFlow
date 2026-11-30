@@ -279,7 +279,7 @@ class _AccountingPageState extends ConsumerState<AccountingPage> {
               if (summary['unclassifiedInvoiceCount'] != 0) Text('اسناد ناقص: ${summary['unclassifiedInvoiceCount']}'),
               const Text('بازسازی بر اساس تخصیص‌های فعال فعلی؛ نه مانده قطعی دفتر کل.'),
             ],
-          ]))))),
+          ])))))),
 
           Row(children:[
             Expanded(child:DropdownButton<String>(value:_status,isExpanded:true,items:const [
