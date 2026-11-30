@@ -184,7 +184,6 @@ export class InvoicesService {
     const amount = new Prisma.Decimal(body.amount);
     if (!iso || amount.lte(0)) throw new BadRequestException('Invalid offset date or amount.');
     const today = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Tehran', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
-    if (iso !== today) throw new BadRequestException('Offset effective date must be today to avoid backdated or future balance distortion.');
     const effectiveDate = new Date(iso + 'T00:00:00Z');
     const reference = body.reference.trim(), description = body.description.trim();
     const requestHash = createHash('sha256').update(JSON.stringify({companyId,invoiceIds,amount:amount.toString(),iso,reference,description})).digest('hex');
@@ -195,6 +194,7 @@ export class InvoicesService {
     };
     const previous = await replay();
     if (previous) return previous;
+    if (iso !== today) throw new BadRequestException('Offset effective date must be today to avoid backdated or future balance distortion.');
     try {
       return await this.prisma.$transaction(async tx => {
         await tx.$queryRaw`SELECT "id" FROM "companies" WHERE "id"::text = ${companyId} FOR UPDATE`;
