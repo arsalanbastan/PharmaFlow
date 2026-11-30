@@ -13,6 +13,7 @@ import '../../features/settings/presentation/pages/arsen_sync_errors_page.dart';
 import '../../features/menu/presentation/pages/menu_page.dart';
 import '../../features/orders/presentation/pages/orders_dashboard_page.dart';
 import '../../features/reports/presentation/pages/reports_page.dart';
+import '../../features/invoices/presentation/pages/accounting_page.dart';
 import '../../features/price_increases/manager_price_increases_page.dart';
 
 class AppRouter {
@@ -45,6 +46,14 @@ class AppRouter {
         path: '/orders',
         name: 'orders',
         builder: (context, state) => const OrdersDashboardPage(),
+      ),
+      GoRoute(
+        path: '/accounting',
+        name: 'accounting',
+        builder: (context, state) => const ManagerPermissionGate(
+          permission: ManagerAppPermission.financialReports,
+          child: AccountingPage(),
+        ),
       ),
       GoRoute(
         path: '/reports',
