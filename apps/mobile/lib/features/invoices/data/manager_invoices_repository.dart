@@ -10,6 +10,9 @@ class ManagerInvoicesRepository {
 
   Future<ManagerInvoicePage> getPage({
     String? query,
+    String? companyId,
+    String? dateFrom,
+    String? dateTo,
     int page = 1,
     int pageSize = 50,
   }) async {
@@ -20,6 +23,9 @@ class ManagerInvoicesRepository {
       queryParameters: <String, String>{
         'page': page.toString(),
         'pageSize': pageSize.toString(),
+        if (companyId != null) 'companyId': companyId,
+        if (dateFrom != null) 'dateFrom': dateFrom,
+        if (dateTo != null) 'dateTo': dateTo,
         if (normalizedQuery != null && normalizedQuery.isNotEmpty)
           'q': normalizedQuery,
       },
@@ -32,6 +38,12 @@ class ManagerInvoicesRepository {
     }
 
     return ManagerInvoicePage.fromJson(payload);
+  }
+
+  Future<List<ManagerInvoiceCompany>> accountingCompanies() async {
+    final payload = await _apiClient.get('${ApiConstants.invoicesEndpoint}/accounting/companies');
+    if (payload is! List) throw const ApiDecodingException('Invalid accounting companies.');
+    return payload.map((row) => ManagerInvoiceCompany.fromJson(Map<String, dynamic>.from(row as Map))).toList();
   }
 
   Future<void> setPaid({
