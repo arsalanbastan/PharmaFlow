@@ -826,6 +826,37 @@ class _SettlementHistoryState extends ConsumerState<_SettlementHistory> {
     }
   }
 
+  Future<void> _releaseAllocation(Map<String,dynamic> row) async {
+    if (_updating) return;
+    var reason = '';
+    final confirmed = await showDialog<bool>(context:context,builder:(ctx)=>StatefulBuilder(builder:(ctx,update)=>AlertDialog(
+      title:const Text('لغو تخصیص پرداخت'),
+      content:Column(mainAxisSize:MainAxisSize.min,children:[
+        Text('مبلغ ${_formatAmount(row['amount']?.toString())} ریال از تسویه این فاکتور آزاد می‌شود. اصل چک یا واریزی و گردش حساب شرکت تغییر نمی‌کند.'),
+        TextField(maxLength:1000,decoration:const InputDecoration(labelText:'دلیل لغو (الزامی)'),
+          onChanged:(v)=>update(()=>reason=v.trim())),
+      ]),
+      actions:[
+        TextButton(onPressed:()=>Navigator.pop(ctx,false),child:const Text('انصراف')),
+        FilledButton(onPressed:reason.isEmpty?null:()=>Navigator.pop(ctx,true),child:const Text('لغو تخصیص')),
+      ],
+    )));
+    if (!mounted || confirmed!=true || _updating) return;
+    setState(()=>_updating=true);
+    try {
+      await widget.repository.releaseAllocation(widget.invoiceId,row,reason);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('تخصیص لغو شد؛ اصل پرداخت محفوظ است.')));
+      setState(()=>_history=widget.repository.settlementHistory(widget.invoiceId));
+      widget.onChanged();
+    } catch (_) {
+      if (mounted) {
+        setState(()=>_history=widget.repository.settlementHistory(widget.invoiceId));
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('نتیجه لغو تأیید نشد؛ وضعیت جدید را بررسی کنید.')));
+      }
+    } finally { if(mounted) setState(()=>_updating=false); }
+  }
+
   Future<void> _open(String type, String id) async {
     try {
       final uri = await widget.repository.settlementAttachmentUrl(type,id);
@@ -868,6 +899,9 @@ class _SettlementHistoryState extends ConsumerState<_SettlementHistory> {
                       for (final option in const {'CLEARED':'تأیید وصول','BOUNCED':'ثبت برگشت','VOIDED':'ابطال'}.entries)
                         OutlinedButton(onPressed: _updating ? null : () => _changeClearing(row,option.key), child: Text(option.value)),
                     ]),
+                  if (['CHEQUE','CASH'].contains(row['type']) && row['updatedAt'] != null)
+                    OutlinedButton.icon(onPressed:_updating?null:()=>_releaseAllocation(row),
+                      icon:const Icon(Icons.link_off),label:const Text('لغو تخصیص به این فاکتور')),
                   if (row['active'] == false) const Text('این پرداخت در مانده معتبر محاسبه نمی‌شود.'),
                   for (final attachment in (row['attachments'] as List? ?? []))
                     TextButton.icon(onPressed: () => _open(row['type'].toString(),attachment['id'].toString()),
