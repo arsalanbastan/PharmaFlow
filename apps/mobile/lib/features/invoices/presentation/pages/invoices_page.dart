@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../../dashboard/presentation/providers/dashboard_provider.dart';
 import 'package:shamsi_date/shamsi_date.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -759,16 +760,16 @@ class _InvoiceDetailsBody extends StatelessWidget {
   }
 }
 
-class _SettlementHistory extends StatefulWidget {
+class _SettlementHistory extends ConsumerStatefulWidget {
   const _SettlementHistory({required this.invoiceId, required this.repository, required this.onChanged});
   final String invoiceId;
   final ManagerInvoicesRepository repository;
   final VoidCallback onChanged;
   @override
-  State<_SettlementHistory> createState() => _SettlementHistoryState();
+  ConsumerState<_SettlementHistory> createState() => _SettlementHistoryState();
 }
 
-class _SettlementHistoryState extends State<_SettlementHistory> {
+class _SettlementHistoryState extends ConsumerState<_SettlementHistory> {
   late Future<List<Map<String, dynamic>>> _history;
   @override
   void initState() {
@@ -813,7 +814,10 @@ class _SettlementHistoryState extends State<_SettlementHistory> {
     setState(() => _updating = true);
     try {
       await widget.repository.updateChequeClearing(widget.invoiceId,row['paymentId'].toString(),status,reason,row['clearingStatus']?.toString());
-      if (mounted) widget.onChanged();
+      if (mounted) {
+        ref.invalidate(closedChequeCommitmentsProvider);
+        widget.onChanged();
+      }
     } catch (_) {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('تغییر وضعیت انجام نشد؛ سوابق را مجدداً بررسی کنید.')));
     } finally {
