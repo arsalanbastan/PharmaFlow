@@ -18,6 +18,7 @@ class ManagerInvoiceSummary {
     required this.arsenFactorId,
     required this.invoiceNumber,
     required this.invoiceDate,
+    this.dueDate,
     required this.settlementDate,
     required this.factorDocType,
     required this.factorDocTypeName,
@@ -38,6 +39,7 @@ class ManagerInvoiceSummary {
   final int arsenFactorId;
   final String? invoiceNumber;
   final String? invoiceDate;
+  final String? dueDate;
   final String? settlementDate;
   final int factorDocType;
   final String? factorDocTypeName;
@@ -66,6 +68,7 @@ class ManagerInvoiceSummary {
       arsenFactorId: arsenFactorId,
       invoiceNumber: invoiceNumber,
       invoiceDate: invoiceDate,
+      dueDate: dueDate,
       settlementDate: settlementDate,
       factorDocType: factorDocType,
       factorDocTypeName: factorDocTypeName,
@@ -95,6 +98,7 @@ class ManagerInvoiceSummary {
       arsenFactorId: _requiredInt(json['arsenFactorId'], 'arsenFactorId'),
       invoiceNumber: _optionalString(json['invoiceNumber']),
       invoiceDate: _optionalString(json['invoiceDate']),
+      dueDate: _optionalString(json['dueDate']),
       settlementDate: _optionalString(json['settlementDate']),
       factorDocType: _requiredInt(json['factorDocType'], 'factorDocType'),
       factorDocTypeName: _optionalString(json['factorDocTypeName']),
