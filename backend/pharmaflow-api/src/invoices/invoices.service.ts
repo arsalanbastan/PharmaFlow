@@ -230,8 +230,12 @@ export class InvoicesService {
 
   async listReceivableEntries(companyId: string) {
     if (!UUID_PATTERN.test(companyId)) throw new BadRequestException('Invalid company id.');
-    return this.prisma.companyReceivableEntry.findMany({ where: { companyId },
-      orderBy: [{ effectiveDate: 'desc' }, { createdAt: 'desc' }] });
+    const [entries, offsets] = await this.prisma.$transaction([
+      this.prisma.companyReceivableEntry.findMany({where:{companyId}}),
+      this.prisma.companyOffset.findMany({where:{companyId},include:{allocations:{include:{invoice:{select:{invoiceNumber:true,arsenFactorId:true}}}}}}),
+    ]);
+    return [...entries, ...offsets.map(({requestHash, ...offset}) => ({...offset,kind:'OFFSET'}))]
+      .sort((a,b)=>b.effectiveDate.getTime()-a.effectiveDate.getTime() || b.createdAt.getTime()-a.createdAt.getTime());
   }
 
   async createReceivableEntry(companyId: string, body: { id: string; kind: string; amount: string; effectiveDate: string; reference: string; description: string }) {
