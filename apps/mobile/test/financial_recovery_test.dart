@@ -12,7 +12,7 @@ class _Client extends ApiClient {
   @override
   String get financialRecoveryScope => scope;
   @override
-  Future<dynamic> post(String endpoint,{Map<String,String>? headers,Map<String,String>? queryParameters,Object? body}) async {
+  Future<dynamic> post(String endpoint,{Map<String,String>? headers,Map<String,String>? queryParameters,Object? body,Duration? timeout}) async {
     calls++;
     final request = body as Map;
     committed.putIfAbsent(request['requestId'] as String,()=>body);
