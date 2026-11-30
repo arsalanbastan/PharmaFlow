@@ -53,3 +53,52 @@ jobs:
         working-directory: packages/sales_invoices_ui
       - run: flutter test test/financial_recovery_test.dart
         working-directory: apps/mobile
+
+  manager_debug_compile:
+    needs: [backend, manager]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.44.7'
+          channel: stable
+      - run: flutter pub get
+        working-directory: apps/mobile
+      - name: Generate CI-only Firebase stub
+        run: |
+          mkdir -p apps/mobile/android/app/src/debug
+          cat > apps/mobile/android/app/src/debug/google-services.json <<'EOF'
+          {
+            "project_info": {
+              "project_number": "123456789012",
+              "project_id": "pharmaflow-ci-only-placeholder",
+              "storage_bucket": "pharmaflow-ci-only-placeholder.appspot.com"
+            },
+            "client": [{
+              "client_info": {
+                "mobilesdk_app_id": "1:123456789012:android:0000000000000000",
+                "android_client_info": {"package_name": "com.example.pharmaflow.dev"}
+              },
+              "oauth_client": [],
+              "api_key": [{"current_key": "AIzaSyAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"}],
+              "services": {"appinvite_service": {"other_platform_oauth_client": []}}
+            }],
+            "configuration_version": "1"
+          }
+          EOF
+      - name: Compile isolated Manager debug APK (not for functional acceptance)
+        run: flutter build apk --debug --dart-define=PHARMAFLOW_API_BASE_URL=https://accounting-ci.invalid/api/v1
+        working-directory: apps/mobile
+      - name: Record build checksum
+        run: sha256sum apps/mobile/build/app/outputs/flutter-apk/app-debug.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: manager-accounting-compile-only
+          path: apps/mobile/build/app/outputs/flutter-apk/app-debug.apk
+          if-no-files-found: error
+          retention-days: 7
