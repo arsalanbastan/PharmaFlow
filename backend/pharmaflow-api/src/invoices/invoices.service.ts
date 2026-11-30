@@ -147,6 +147,41 @@ export class InvoicesService {
       discounts: row.discountAllocations.map(a => ({amount: a.amount, date: dateString(a.createdAt)})),
       offsets: row.offsetAllocations.map(a => ({amount: a.amount, date: a.offset.effectiveDate.toISOString().slice(0,10)})),
     })), start, end);
+    // Company ledger counts original instruments once, independent of allocations.
+    const [companyCash, companyCheques] = await Promise.all([
+      this.prisma.cashPayment.findMany({where:{companyId,deletedAt:null},select:{id:true,amount:true,paymentDate:true,invoiceAllocations:{select:{amount:true}}}}),
+      this.prisma.cheque.findMany({where:{companyId,deletedAt:null,AND:[
+        {OR:[{clearingStatus:null},{clearingStatus:{notIn:['BOUNCED','VOIDED']}}]},
+        {OR:[{status:null},{status:{notIn:['CANCELLED','Cancelled','BOUNCED','VOIDED']}}]},
+      ]},select:{id:true,amount:true,chequeDate:true,invoiceAllocations:{select:{amount:true}}}}),
+    ]);
+    const zero = () => new Prisma.Decimal(0);
+    const payments = [
+      ...companyCash.map(p=>({amount:p.amount,date:dateString(p.paymentDate),kind:'CASH',allocations:p.invoiceAllocations})),
+      ...companyCheques.map(p=>({amount:p.amount,date:dateString(p.chequeDate),kind:'CHEQUE',allocations:p.invoiceAllocations})),
+    ];
+    const sum = (items: typeof payments) => items.reduce((a,p)=>a.plus(p.amount),zero());
+    const before = payments.filter(p=>p.date<start);
+    const during = payments.filter(p=>p.date>=start && p.date<end);
+    // Reconstruct opening purchases and non-payment credits directly from invoice data.
+    let grossOpening=zero(), openingDiscount=zero(), openingOffset=zero();
+    for (const row of rows) {
+      const date=sourceDateToIso(row.invoiceDate);
+      if (!date || row.factorDocType!==1 || row.factorPayablePrice==null || row.factorPayablePrice.lt(0)) continue;
+      if (date<start) grossOpening=grossOpening.plus(row.factorPayablePrice);
+      for (const d of row.discountAllocations) if (dateString(d.createdAt)<start) openingDiscount=openingDiscount.plus(d.amount);
+      for (const o of row.offsetAllocations) if (o.offset.effectiveDate.toISOString().slice(0,10)<start) openingOffset=openingOffset.plus(o.amount);
+    }
+    const openingRecorded=grossOpening.minus(sum(before)).minus(openingDiscount).minus(openingOffset);
+    const cashRecorded=sum(during.filter(p=>p.kind==='CASH'));
+    const chequesRecorded=sum(during.filter(p=>p.kind==='CHEQUE'));
+    const closingRecorded=openingRecorded.plus(purchase.purchases).minus(cashRecorded).minus(chequesRecorded)
+      .minus(purchase.discountsAllocated).minus(purchase.offsetsAllocated);
+    const unallocated=payments.filter(p=>p.date<end).reduce((a,p)=>{
+      const free=p.amount.minus(p.allocations.reduce((b,x)=>b.plus(x.amount),zero()));
+      return free.gt(0)?a.plus(free):a;
+    },zero());
+    const latestRecorded=payments.filter(p=>p.date<end).map(p=>p.date).sort().at(-1) ?? null;
     const entries = await this.prisma.companyReceivableEntry.findMany({
       where: { companyId, effectiveDate: { lt: new Date(end + 'T00:00:00Z') } },
       orderBy: [{ effectiveDate: 'asc' }, { createdAt: 'asc' }],
@@ -165,9 +200,9 @@ export class InvoicesService {
       else offsetsInYear = offsetsInYear.plus(offset.amount);
     }
     const receivable = openingReceivable.plus(newReceivables).minus(receipts).minus(offsetsInYear);
-    return { ...purchase, openingReceivable: openingReceivable.toString(), newReceivables: newReceivables.toString(),
+    return { ...purchase, openingPayable: openingRecorded.toString(), closingPayable: closingRecorded.toString(), cashRecorded: cashRecorded.toString(), chequesRecorded: chequesRecorded.toString(), unallocatedPayments: unallocated.toString(), latestPaymentDate: latestRecorded, basis: 'RECORDED_COMPANY_PAYMENTS', openingReceivable: openingReceivable.toString(), newReceivables: newReceivables.toString(),
       receipts: receipts.toString(), receivableOffsets: offsetsInYear.toString(), receivable: receivable.toString(),
-      recordedNetPayable: new Prisma.Decimal(purchase.closingPayable).minus(receivable).toString(),
+      recordedNetPayable: closingRecorded.minus(receivable).toString(),
       receivableBasis: 'EXPLICIT_LEDGER_ONLY', receivableEntryCount: entries.length };
   }
 
