@@ -621,7 +621,7 @@ class _InvoiceDetailsPageState extends State<InvoiceDetailsPage> {
               );
             }
 
-            return _InvoiceDetailsBody(invoice: snapshot.data!, repository: widget.repository);
+            return _InvoiceDetailsBody(invoice: snapshot.data!, repository: widget.repository, onChanged: _retry);
           },
         ),
       ),
@@ -630,11 +630,12 @@ class _InvoiceDetailsPageState extends State<InvoiceDetailsPage> {
 }
 
 class _InvoiceDetailsBody extends StatelessWidget {
-  const _InvoiceDetailsBody({required this.invoice, required this.repository});
+  const _InvoiceDetailsBody({required this.invoice, required this.repository, required this.onChanged});
 
   final ManagerInvoicesRepository repository;
 
   final ManagerInvoiceDetails invoice;
+  final VoidCallback onChanged;
 
   @override
   Widget build(BuildContext context) {
@@ -738,7 +739,7 @@ class _InvoiceDetailsBody extends StatelessWidget {
           ),
         ),
         const SizedBox(height: 12),
-        _SettlementHistory(invoiceId: invoice.id, repository: repository),
+        _SettlementHistory(invoiceId: invoice.id, repository: repository, onChanged: onChanged),
         const SizedBox(height: 12),
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 4),
@@ -759,9 +760,10 @@ class _InvoiceDetailsBody extends StatelessWidget {
 }
 
 class _SettlementHistory extends StatefulWidget {
-  const _SettlementHistory({required this.invoiceId, required this.repository});
+  const _SettlementHistory({required this.invoiceId, required this.repository, required this.onChanged});
   final String invoiceId;
   final ManagerInvoicesRepository repository;
+  final VoidCallback onChanged;
   @override
   State<_SettlementHistory> createState() => _SettlementHistoryState();
 }
@@ -781,7 +783,7 @@ class _SettlementHistoryState extends State<_SettlementHistory> {
   }
   String _status(Map<String,dynamic> row) {
     if (row['deleted'] == true) return 'حذف‌شده';
-    return switch (row['status']?.toString().toUpperCase()) {
+    return switch ((row['clearingStatus'] ?? row['status'])?.toString().toUpperCase()) {
       'ISSUED' => 'صادرشده؛ وصول تأیید نشده',
       'REGISTERED' => 'ثبت‌شده؛ وصول تأیید نشده',
       'CANCELLED' || 'VOIDED' => 'ابطال‌شده',
@@ -792,6 +794,33 @@ class _SettlementHistoryState extends State<_SettlementHistory> {
       _ => row['type'] == 'DISCOUNT' ? 'تخفیف' : 'وضعیت نامشخص',
     };
   }
+  bool _updating = false;
+  Future<void> _changeClearing(Map<String,dynamic> row, String status) async {
+    final controller = TextEditingController();
+    final reason = await showDialog<String>(context: context, builder: (context) => AlertDialog(
+      title: const Text('تغییر وضعیت بانکی چک'),
+      content: Column(mainAxisSize: MainAxisSize.min, children: [
+        Text(status == 'CLEARED' ? 'وصول واقعی چک تأیید شود؟' : 'مانده همه فاکتورهای مرتبط با این چک مجدداً فعال می‌شود.'),
+        TextField(controller: controller, decoration: const InputDecoration(labelText: 'دلیل تغییر (الزامی)')),
+      ]),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(context), child: const Text('انصراف')),
+        FilledButton(onPressed: () { if (controller.text.trim().isNotEmpty) Navigator.pop(context,controller.text.trim()); }, child: const Text('تأیید')),
+      ],
+    ));
+    controller.dispose();
+    if (!mounted || reason == null || _updating) return;
+    setState(() => _updating = true);
+    try {
+      await widget.repository.updateChequeClearing(widget.invoiceId,row['paymentId'].toString(),status,reason,row['clearingStatus']?.toString());
+      if (mounted) widget.onChanged();
+    } catch (_) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('تغییر وضعیت انجام نشد؛ سوابق را مجدداً بررسی کنید.')));
+    } finally {
+      if (mounted) setState(() => _updating = false);
+    }
+  }
+
   Future<void> _open(String type, String id) async {
     try {
       final uri = await widget.repository.settlementAttachmentUrl(type,id);
@@ -828,6 +857,12 @@ class _SettlementHistoryState extends State<_SettlementHistory> {
                   if (row['type'] == 'CHEQUE') _DetailRow(label: 'صیاد', value: row['isRegisteredInSayad'] == true ? 'ثبت شده' : 'ثبت نشده / نامشخص'),
                   if (row['bank'] is Map) _DetailRow(label: 'بانک', value: '${row['bank']['bankName'] ?? ''} — ${row['bank']['accountTitle'] ?? ''}'),
                   if (row['description'] != null) _DetailRow(label: 'توضیحات', value: row['description'].toString()),
+                  if (row['clearingUpdatedAt'] != null) _DetailRow(label: 'تاریخ تغییر وضعیت', value: _date(row['clearingUpdatedAt'])),
+                  if (row['type'] == 'CHEQUE' && row['active'] == true && row['clearingStatus'] == null)
+                    Wrap(spacing: 8, children: [
+                      for (final option in const {'CLEARED':'تأیید وصول','BOUNCED':'ثبت برگشت','VOIDED':'ابطال'}.entries)
+                        OutlinedButton(onPressed: _updating ? null : () => _changeClearing(row,option.key), child: Text(option.value)),
+                    ]),
                   if (row['active'] == false) const Text('این پرداخت در مانده معتبر محاسبه نمی‌شود.'),
                   for (final attachment in (row['attachments'] as List? ?? []))
                     TextButton.icon(onPressed: () => _open(row['type'].toString(),attachment['id'].toString()),
