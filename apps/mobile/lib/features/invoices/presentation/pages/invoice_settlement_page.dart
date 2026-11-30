@@ -1,8 +1,5 @@
-import 'dart:convert';
 import 'dart:math';
 import 'package:flutter/material.dart';
-import 'package:flutter_secure_storage/flutter_secure_storage.dart';
-import '../../../../core/network/api_client.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shamsi_date/shamsi_date.dart';
@@ -55,9 +52,6 @@ class _InvoiceSettlementPageState extends ConsumerState<InvoiceSettlementPage> {
   Map<String, dynamic>? _pendingRequest;
   bool _checkingPending = true;
   bool _pendingReadFailed = false;
-  final _storage = const FlutterSecureStorage();
-  // One unresolved settlement per device, independent of the chosen invoices.
-  static const _pendingKey = 'pharmaflow_pending_invoice_settlement_v1';
 
   String _newRequestId() {
     final random = Random.secure();
@@ -70,38 +64,33 @@ class _InvoiceSettlementPageState extends ConsumerState<InvoiceSettlementPage> {
 
   Future<void> _restorePending() async {
     try {
-      final raw = await _storage.read(key: _pendingKey);
-      final request = raw == null ? null : Map<String, dynamic>.from(jsonDecode(raw) as Map);
-      if (mounted) setState(() { _pendingRequest = request; _checkingPending = false; _pendingReadFailed = false; });
+      final recovery = widget.repository.recovery;
+      if (await recovery.hasLegacySettlement()) throw StateError('Legacy settlement requires reconciliation.');
+      final record = await recovery.pending();
+      if (record != null && record['endpoint'] != '/invoices/settlement') {
+        throw StateError('Recover previous financial operation in accounting.');
+      }
+      final request = record == null ? null : Map<String,dynamic>.from(record['body'] as Map);
+      if (mounted) setState(() { _pendingRequest=request; _checkingPending=false; _pendingReadFailed=false; });
     } catch (_) {
-      if (mounted) setState(() { _checkingPending = false; _pendingReadFailed = true; });
+      if (mounted) setState(() { _checkingPending=false; _pendingReadFailed=true; });
     }
   }
 
   Future<void> _sendPending() async {
     final request = _pendingRequest;
     if (request == null || _saving) return;
-    setState(() => _saving = true);
+    setState(() => _saving=true);
     try {
       await widget.repository.createSettlement(request);
-      await _storage.delete(key: _pendingKey);
       if (!mounted) return;
-      setState(() => _pendingRequest = null);
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('پرداخت فاکتورها با موفقیت ثبت شد.')));
+      setState(() => _pendingRequest=null);
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('پرداخت فاکتورها با موفقیت ثبت شد.')));
       Navigator.of(context).pop(true);
-    } catch (error) {
-      // Only a definitive validation rejection allows a new request.
-      if (error is ApiHttpException && error.statusCode == 400) {
-        try {
-          await _storage.delete(key: _pendingKey);
-          if (mounted) setState(() => _pendingRequest = null);
-        } catch (_) {}
-      }
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(
-        _pendingRequest == null ? 'درخواست رد شد؛ اطلاعات را بررسی کنید.' :
-          'نتیجه پرداخت قطعی نیست؛ فقط همین درخواست را دوباره بررسی کنید.')));
+    } catch (_) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('نتیجه پرداخت تأیید نشد؛ همان درخواست را بررسی کنید.')));
     } finally {
-      if (mounted) setState(() => _saving = false);
+      if (mounted) setState(() => _saving=false);
     }
   }
   String? _chequeBankAccountId;
@@ -381,7 +370,6 @@ class _InvoiceSettlementPageState extends ConsumerState<InvoiceSettlementPage> {
         if (_notesController.text.trim().isNotEmpty)
           'notes': _notesController.text.trim(),
       };
-      await _storage.write(key: _pendingKey, value: jsonEncode(request));
       if (!mounted) return;
       setState(() { _pendingRequest = request; _saving = false; });
       await _sendPending();
@@ -401,7 +389,7 @@ class _InvoiceSettlementPageState extends ConsumerState<InvoiceSettlementPage> {
       child: Scaffold(
         appBar: AppBar(title: const Text('تسویه فاکتورهای انتخابی')),
         body: _checkingPending ? const Center(child: CircularProgressIndicator()) :
-          _pendingReadFailed ? Center(child: TextButton(onPressed: _restorePending, child: const Text('خطا در خواندن درخواست قبلی؛ تلاش مجدد'))) :
+          _pendingReadFailed ? Center(child: TextButton(onPressed: _restorePending, child: const Text('درخواست قبلی را در مرکز بازیابی حسابداری بررسی کنید؛ تلاش مجدد'))) :
           _pendingRequest != null ? Center(child: Padding(padding: const EdgeInsets.all(24), child: Column(
             mainAxisSize: MainAxisSize.min, children: [
               const Text('یک عملیات تسویه تعیین تکلیف نشده وجود دارد. برای جلوگیری از ثبت تکراری، همان درخواست قبلی ارسال می‌شود.'),
