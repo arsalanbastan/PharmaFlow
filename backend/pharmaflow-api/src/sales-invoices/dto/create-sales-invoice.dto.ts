@@ -82,6 +82,19 @@ class CreateSalesInvoicePosPaymentDto {
 }
 
 export class CreateSalesInvoiceDto {
+  @IsOptional()
+  @IsUUID()
+  buyerCompanyId?: string;
+
+  @IsOptional()
+  @IsIn(['CASH', 'CREDIT'])
+  settlementMode?: 'CASH' | 'CREDIT';
+
+  @IsOptional()
+  @IsUUID('4')
+  accountingRequestId?: string;
+
+
   @IsDateString()
   issueDate: string;
 
