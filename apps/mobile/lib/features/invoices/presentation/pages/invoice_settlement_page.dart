@@ -4,7 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shamsi_date/shamsi_date.dart';
 
-import '../../../../shared/widgets/date_picker/pharmaflow_date_picker.dart';
+import '../../../../shared/widgets/date_picker/financial_date_picker.dart';
 import '../../../cheques/presentation/utils/cheque_input_formatters.dart';
 import '../../data/manager_invoices_repository.dart';
 import '../../domain/manager_invoice_settlement.dart';
@@ -48,6 +48,10 @@ class _InvoiceSettlementPageState extends ConsumerState<InvoiceSettlementPage> {
   late Future<InvoiceSettlementPreparation> _preparation;
   bool _useCheque = false;
   bool _useCash = false;
+  bool _showCombined = false;
+  bool _autoBalance = true;
+  bool _adjusting = false;
+  InvoiceSettlementPreparation? _formData;
   bool _saving = false;
   Map<String, dynamic>? _pendingRequest;
   bool _checkingPending = true;
@@ -254,9 +258,105 @@ class _InvoiceSettlementPageState extends ConsumerState<InvoiceSettlementPage> {
   }
 
   void _amountChanged() {
-    if (mounted) {
-      setState(() {});
-    }
+    if (_adjusting || !mounted) return;
+    if (_autoBalance && _formData != null) _balancePayments(_formData!);
+    setState(() {});
+  }
+
+  void _setAmount(TextEditingController controller, BigInt units) {
+    final digits = (units ~/ BigInt.from(10000)).toString();
+    final remainder = (units % BigInt.from(10000)).toString().padLeft(4, '0').replaceFirst(RegExp(r'0+$'), '');
+    final text = digits.replaceAllMapped(RegExp(r'\B(?=(\d{3})+(?!\d))'), (_) => ',') + (remainder.isEmpty ? '' : '.$remainder');
+    controller.value = TextEditingValue(text: text, selection: TextSelection.collapsed(offset: text.length));
+  }
+
+  void _balancePayments(InvoiceSettlementPreparation data) {
+    if (_adjusting) return;
+    _adjusting = true;
+    try {
+      final total = _units(data.totalRemainingAmount) ?? BigInt.zero;
+      final discount = _units(_discountController.text) ?? BigInt.zero;
+      final cash = _useCheque && _useCash ? (_units(_cashAmountController.text) ?? BigInt.zero) : BigInt.zero;
+      final extra = _extraCheques.fold(BigInt.zero, (a, c) => a + (_units(c.amount.text) ?? BigInt.zero));
+      final remaining = total - discount - cash - (_useCheque ? extra : BigInt.zero);
+      if (_useCheque) _setAmount(_chequeAmountController, remaining > BigInt.zero ? remaining : BigInt.zero);
+      else if (_useCash) _setAmount(_cashAmountController, remaining > BigInt.zero ? remaining : BigInt.zero);
+    } finally { _adjusting = false; }
+  }
+
+  Jalali _officialDate(Jalali date) {
+    final candidates = <Jalali>[
+      Jalali(date.year,date.month,5), Jalali(date.year,date.month,15), Jalali(date.year,date.month,25),
+    ];
+    final previous = Jalali(date.year,date.month,1).addMonths(-1);
+    final next = Jalali(date.year,date.month,1).addMonths(1);
+    candidates.addAll([Jalali(previous.year,previous.month,25), Jalali(next.year,next.month,5)]);
+    candidates.sort((a,b) {
+      final ad = a.toDateTime().difference(date.toDateTime()).inDays.abs();
+      final bd = b.toDateTime().difference(date.toDateTime()).inDays.abs();
+      final cmp = ad.compareTo(bd);
+      return cmp != 0 ? cmp : b.toDateTime().compareTo(a.toDateTime());
+    });
+    return candidates.first;
+  }
+
+  Future<void> _suggestNumber(String? bankId, TextEditingController controller) async {
+    if (bankId == null) return;
+    final original = controller.text;
+    try {
+      final lookup = await ref.read(activeChequeLookupProvider.future);
+      final account = lookup.bankAccountsById.values.where((b) => b.serverUuid == bankId).firstOrNull;
+      if (account?.id == null || !mounted) return;
+      final latest = await ref.read(localChequeRepositoryProvider).suggestLatestChequeNumber(account!.id!);
+      if (!mounted || controller.text != original) return;
+      final currentBank = identical(controller, _chequeNumberController) ? _chequeBankAccountId :
+        _extraCheques.where((c) => identical(c.number, controller)).firstOrNull?.bankId;
+      if (currentBank != bankId) return;
+      final parsed = BigInt.tryParse(latest ?? '');
+      if (parsed == null) return;
+      var next = parsed + BigInt.one;
+      final reserved = <String>{
+        if (!identical(controller, _chequeNumberController) && _chequeBankAccountId == bankId) _chequeNumberController.text,
+        for (final c in _extraCheques) if (!identical(c.number, controller) && c.bankId == bankId) c.number.text,
+      };
+      while (reserved.contains(next.toString())) { next += BigInt.one; }
+      controller.text = next.toString();
+    } catch (_) { /* Number remains editable when local history is unavailable. */ }
+  }
+
+  void _addSuggestedCheque(InvoiceSettlementPreparation data) {
+    final current = _units(_chequeAmountController.text) ?? BigInt.zero;
+    final target = _chequeDueDate ?? _automaticDueDate(data);
+    if (current < BigInt.from(20000) || target == null) return;
+    final c = _ExtraCheque();
+    c.bankId = _chequeBankAccountId;
+    final base = _officialDate(target);
+    final next = base.day == 25 ? Jalali(base.year,base.month,1).addMonths(1).addDays(4) : Jalali(base.year,base.month,base.day+10);
+    final half = (current ~/ BigInt.from(20000)) * BigInt.from(10000);
+    _adjusting = true;
+    _setAmount(c.amount, half);
+    _setAmount(_chequeAmountController, current-half);
+    _adjusting = false;
+    c.due = next;
+    c.amount.addListener(_amountChanged);
+    setState(() { _extraCheques.add(c); _autoBalance = true; });
+    _suggestNumber(c.bankId, c.number);
+  }
+
+  void _suggestCash(InvoiceSettlementPreparation data) {
+    final total = (_units(data.totalRemainingAmount) ?? BigInt.zero) - (_units(_discountController.text) ?? BigInt.zero);
+    if (total <= BigInt.zero) return;
+    final initial = _initialMaturity(data);
+    if (initial == null) return;
+    final days = initial.toDateTime().difference(_cashDate.toDateTime()).inDays;
+    if (days <= 0) return;
+    // Cash amount required to extend the remaining weighted maturity by ten days.
+    final cash = (total * BigInt.from(10) ~/ BigInt.from(days + 10) ~/ BigInt.from(10000)) * BigInt.from(10000);
+    if (cash <= BigInt.zero || cash >= total) return;
+    setState(() { _useCash = true; _autoBalance = true; _chequeDueDate = null; });
+    _adjusting = true; _setAmount(_cashAmountController,cash); _adjusting = false;
+    _balancePayments(data);
+    setState(() {});
   }
 
   double _amount(TextEditingController controller) {
@@ -268,18 +368,13 @@ class _InvoiceSettlementPageState extends ConsumerState<InvoiceSettlementPage> {
       (_useCash ? _amount(_cashAmountController) : 0) +
       _amount(_discountController);
 
-  Future<void> _pickDate({required String field}) async {
+  Future<void> _pickDate({required String field, Jalali? initial}) async {
     final current = switch (field) {
       'cheque' => _chequeDate,
-      'due' => _chequeDueDate ?? _chequeDate,
+      'due' => initial ?? _chequeDueDate ?? _chequeDate,
       _ => _cashDate,
     };
-    final picked = await PharmaFlowDatePicker.show(
-      context: context,
-      initialDate: current,
-      firstDate: Jalali(1390, 1, 1),
-      lastDate: Jalali(1450, 12, 29),
-    );
+    final picked = await pickFinancialDate(context, current);
     if (picked == null || !mounted) {
       return;
     }
@@ -426,6 +521,7 @@ class _InvoiceSettlementPageState extends ConsumerState<InvoiceSettlementPage> {
   }
 
   Widget _buildForm(InvoiceSettlementPreparation data) {
+    _formData = data;
     final remaining = double.parse(data.totalRemainingAmount);
     final afterSettlement = remaining - _enteredTotal;
 
@@ -488,21 +584,11 @@ class _InvoiceSettlementPageState extends ConsumerState<InvoiceSettlementPage> {
             secondary: const Icon(Icons.receipt_long_outlined),
             onChanged: _saving
                 ? null
-                : (value) => setState(() => _useCheque = value),
+                : (value) { setState(() { _useCheque = value; _autoBalance = true; _chequeDueDate = null; }); _balancePayments(data); },
           ),
           if (_useCheque) ...[
             _chequeFields(data.bankAccounts, data),
-            _capacityCard(data),
             for (final c in _extraCheques) _extraChequeFields(c, data),
-            OutlinedButton.icon(
-              onPressed: _saving || _extraCheques.length >= 99 ? null : () {
-                final c = _ExtraCheque();
-                c.amount.addListener(_amountChanged);
-                setState(() => _extraCheques.add(c));
-              },
-              icon: const Icon(Icons.add),
-              label: const Text('افزودن چک جدید'),
-            ),
             if (_extraCheques.isNotEmpty)
               Text('رأس مجموع چک‌ها: ${_combinedMaturity(data) == null ? "—" : _formatJalali(_combinedMaturity(data)!)}'),
             Card(child: Padding(padding: const EdgeInsets.all(12), child: Column(
@@ -515,10 +601,19 @@ class _InvoiceSettlementPageState extends ConsumerState<InvoiceSettlementPage> {
                   Text('$_graceDays'),
                   IconButton(onPressed: _saving || _graceDays >= 365 ? null : () => setState(() { _graceDays++; _chequeDueDate = null; }), icon: const Icon(Icons.add)),
                 ]),
+                OutlinedButton.icon(onPressed: _saving ? null : () => setState(() => _showCombined = !_showCombined),
+                  icon: Icon(_showCombined ? Icons.expand_less : Icons.expand_more), label: const Text('پرداخت ترکیبی')),
+                if (_showCombined) ...[
+                  OutlinedButton.icon(onPressed: _saving || _extraCheques.length >= 99 ? null : () => _addSuggestedCheque(data),
+                    icon: const Icon(Icons.add), label: const Text('افزودن چک جدید')),
+                  OutlinedButton.icon(onPressed: _saving ? null : () => _suggestCash(data),
+                    icon: const Icon(Icons.payments_outlined), label: const Text('پیشنهاد پرداخت نقدی + چک (۱۰ روز)')),
+                ],
                 Text(_automaticDueDate(data) == null ? 'سررسید پیشنهادی: —' : 'سررسید پیشنهادی: ${_formatJalali(_automaticDueDate(data)!)}'),
                 if (_chequeDueDate != null) TextButton(onPressed: _saving ? null : () => setState(() => _chequeDueDate = null), child: const Text('بازگشت به سررسید خودکار')),
               ],
             ))),
+            _capacityCard(data),
           ],
           SwitchListTile(
             value: _useCash,
@@ -526,7 +621,7 @@ class _InvoiceSettlementPageState extends ConsumerState<InvoiceSettlementPage> {
             secondary: const Icon(Icons.payments_outlined),
             onChanged: _saving
                 ? null
-                : (value) => setState(() => _useCash = value),
+                : (value) { setState(() { _useCash = value; _autoBalance = true; _chequeDueDate = null; }); _balancePayments(data); },
           ),
           if (_useCash) _cashFields(data.bankAccounts),
           const SizedBox(height: 8),
@@ -545,7 +640,7 @@ class _InvoiceSettlementPageState extends ConsumerState<InvoiceSettlementPage> {
                         ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('درصد تخفیف باید بین صفر و صد باشد.')));
                         return;
                       }
-                      _discountController.text = (remaining * rate / 100).round().toString();
+                      _discountController.text = _formatMoney(remaining * rate / 100);
                     }, child: const Text('محاسبه')),
                   ]),
                   const SizedBox(height: 10),
@@ -590,7 +685,7 @@ class _InvoiceSettlementPageState extends ConsumerState<InvoiceSettlementPage> {
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   Text(
-                    'جمع پرداخت و تخفیف: ${_formatMoney(_enteredTotal)} ریال',
+                    'پرداخت واقعی: ${_formatMoney(_enteredTotal - _amount(_discountController))} ریال | تخفیف: ${_formatMoney(_amount(_discountController))} ریال',
                   ),
                   const SizedBox(height: 5),
                   Text(
@@ -678,7 +773,6 @@ class _InvoiceSettlementPageState extends ConsumerState<InvoiceSettlementPage> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         const Text('ظرفیت دوره‌های پرداخت', style: TextStyle(fontWeight: FontWeight.bold)),
-        const Text('بر اساس چک‌های همگام‌شده روی دستگاه و وضعیت بانکی دریافتی از سرور؛ سقف هشدار تنظیمات داشبورد.'),
         for (final p in periods) ...[
           const Divider(),
           Text('${_formatJalali(Jalali.fromDateTime(p.start))} تا ${_formatJalali(Jalali.fromDateTime(p.end).addDays(-1))}'),
@@ -695,14 +789,24 @@ class _InvoiceSettlementPageState extends ConsumerState<InvoiceSettlementPage> {
         if (target != null) ...[
           const Divider(),
           const Text('سررسیدهای پیشنهادی چک اول (با تأیید شرکت)'),
-          Wrap(spacing: 6, children: [
-            for (final date in nearbyCommitmentDates(target))
-              OutlinedButton(onPressed: _saving ? null : () => setState(() => _chequeDueDate = date),
-                child: Text(_formatJalali(date))),
-          ]),
+          for (final date in _alternativeDates(_officialDate(first ?? target)))
+            ListTile(dense: true, contentPadding: EdgeInsets.zero,
+              title: Text(_formatJalali(date)),
+              trailing: Text('${_formatMoney(settlementPeriodCapacity(existing: existing, planned: [PlannedChequeCommitment(date.toDateTime(), 0)], limit: thresholds.red).first.existing.toDouble())} ریال'),
+              onTap: _saving ? null : () => setState(() => _chequeDueDate = date)),
         ],
       ],
     )));
+  }
+
+  List<Jalali> _alternativeDates(Jalali base) {
+    Jalali step(Jalali d, int direction) {
+      if (direction == 1 && d.day == 25) return Jalali(d.year,d.month,1).addMonths(1).addDays(4);
+      if (direction == -1 && d.day == 5) return Jalali(d.year,d.month,1).addMonths(-1).addDays(24);
+      return Jalali(d.year,d.month,d.day + direction*10);
+    }
+    final next = step(base,1);
+    return [step(base,-1), next, step(next,1)];
   }
 
   Jalali? _combinedMaturity(InvoiceSettlementPreparation data) {
@@ -729,6 +833,7 @@ class _InvoiceSettlementPageState extends ConsumerState<InvoiceSettlementPage> {
         Expanded(child: Text('چک شماره ${_extraCheques.indexOf(c) + 2}')),
         IconButton(icon: const Icon(Icons.delete_outline), onPressed: _saving ? null : () {
           setState(() => _extraCheques.remove(c));
+          if (_autoBalance) _balancePayments(data);
           c.amount.removeListener(_amountChanged);
           // Dispose after the fields have been removed from the widget tree.
           WidgetsBinding.instance.addPostFrameCallback((_) => c.dispose());
@@ -739,73 +844,34 @@ class _InvoiceSettlementPageState extends ConsumerState<InvoiceSettlementPage> {
       TextFormField(controller: c.number, decoration: const InputDecoration(labelText: 'شماره چک', border: OutlineInputBorder()),
         validator: (v) => v == null || v.trim().isEmpty ? 'شماره چک را وارد کنید' : null),
       const SizedBox(height: 8),
-      _bankField(accounts: data.bankAccounts, value: c.bankId, label: 'حساب صادرکننده چک', onChanged: (v) => setState(() => c.bankId = v)),
+      _bankField(accounts: data.bankAccounts, value: c.bankId, label: 'حساب صادرکننده چک', onChanged: (v) { setState(() => c.bankId = v); _suggestNumber(v,c.number); }),
       _dateButton(label: 'سررسید چک', value: c.due, onPressed: () async {
-        final picked = await PharmaFlowDatePicker.show(context: context, initialDate: c.due ?? _automaticDueDate(data) ?? _chequeDate,
-          firstDate: Jalali(1390, 1, 1), lastDate: Jalali(1450, 12, 29));
+        final picked = await pickFinancialDate(context, c.due ?? _automaticDueDate(data) ?? _chequeDate);
         if (mounted && picked != null && _extraCheques.contains(c)) setState(() => c.due = picked);
       }),
     ])));
   }
 
   Widget _chequeFields(List<InvoiceSettlementBankAccount> accounts, InvoiceSettlementPreparation data) {
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(12),
-        child: Column(
-          children: [
-            _amountField(
-              controller: _chequeAmountController,
-              label: 'مبلغ چک (ریال)',
-              isRequired: true,
-            ),
-            const SizedBox(height: 10),
-            TextFormField(
-              controller: _chequeNumberController,
-              keyboardType: TextInputType.number,
-              inputFormatters: const <TextInputFormatter>[
-                ChequeDigitOnlyFormatter(),
-              ],
-              decoration: const InputDecoration(
-                labelText: 'شماره چک',
-                border: OutlineInputBorder(),
-              ),
-              validator: (value) => value == null || value.trim().isEmpty
-                  ? 'شماره چک را وارد کنید'
-                  : null,
-            ),
-            const SizedBox(height: 10),
-            _bankField(
-              accounts: accounts,
-              value: _chequeBankAccountId,
-              label: 'حساب صادرکننده چک',
-              onChanged: (value) =>
-                  setState(() => _chequeBankAccountId = value),
-            ),
-            const SizedBox(height: 8),
-            Row(
-              children: [
-                Expanded(
-                  child: _dateButton(
-                    label: 'تاریخ صدور',
-                    value: _chequeDate,
-                    onPressed: () => _pickDate(field: 'cheque'),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: _dateButton(
-                    label: 'تاریخ سررسید',
-                    value: _chequeDueDate ?? _automaticDueDate(data),
-                    onPressed: () => _pickDate(field: 'due'),
-                  ),
-                ),
-              ],
-            ),
-          ],
-        ),
-      ),
-    );
+    return Card(child: Padding(padding: const EdgeInsets.all(10), child: Column(children: [
+      _bankField(accounts: accounts, value: _chequeBankAccountId, label: 'حساب صادرکننده چک',
+        onChanged: (v) { setState(() => _chequeBankAccountId = v); _suggestNumber(v,_chequeNumberController); }),
+      const SizedBox(height: 8),
+      TextFormField(controller: _chequeNumberController, keyboardType: TextInputType.number,
+        inputFormatters: const [ChequeDigitOnlyFormatter()],
+        decoration: const InputDecoration(labelText: 'شماره چک', border: OutlineInputBorder()),
+        validator: (v) => v == null || v.trim().isEmpty ? 'شماره چک را وارد کنید' : null),
+      const SizedBox(height: 8),
+      _amountField(controller: _chequeAmountController, label: 'مبلغ چک (ریال)', isRequired: true),
+      Row(children: [
+        Expanded(child: _dateButton(label: 'تاریخ صدور', value: _chequeDate, onPressed: () => _pickDate(field: 'cheque'))),
+        Expanded(child: _dateButton(label: 'سررسید', value: _chequeDueDate ?? _automaticDueDate(data),
+          onPressed: () => _pickDate(field: 'due', initial: _chequeDueDate ?? _automaticDueDate(data)))),
+        IconButton(tooltip: 'نزدیک‌ترین موعد رسمی ۵، ۱۵، ۲۵', icon: const Icon(Icons.event_available, size: 20),
+          onPressed: () { final date = _chequeDueDate ?? _automaticDueDate(data);
+            if (date != null) setState(() => _chequeDueDate = _officialDate(date)); }),
+      ]),
+    ])));
   }
 
   Widget _cashFields(List<InvoiceSettlementBankAccount> accounts) {
@@ -873,6 +939,7 @@ class _InvoiceSettlementPageState extends ConsumerState<InvoiceSettlementPage> {
   }) {
     return TextFormField(
       controller: controller,
+      onTap: () { if (identical(controller, _chequeAmountController) || (!_useCheque && identical(controller,_cashAmountController))) _autoBalance = false; },
       keyboardType: TextInputType.number,
       inputFormatters: const <TextInputFormatter>[ChequeAmountFormatter()],
       decoration: InputDecoration(
