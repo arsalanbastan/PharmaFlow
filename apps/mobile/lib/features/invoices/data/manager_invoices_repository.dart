@@ -49,6 +49,10 @@ class ManagerInvoicesRepository {
     return payload;
   }
 
+  Future<void> createCompanyOffset(String companyId, Map<String,dynamic> entry) async {
+    await _apiClient.post('${ApiConstants.invoicesEndpoint}/accounting/companies/$companyId/offsets', body: entry);
+  }
+
   Future<List<Map<String,dynamic>>> receivableEntries(String companyId) async {
     final payload = await _apiClient.get('${ApiConstants.invoicesEndpoint}/accounting/companies/$companyId/receivables');
     if (payload is! List) throw const ApiDecodingException('Invalid receivable ledger.');
