@@ -22,6 +22,8 @@ class _AccountingPageState extends ConsumerState<AccountingPage> {
   String? _company;
   List<ManagerInvoiceCompany> _companies = [];
   List<ManagerInvoiceSummary> _rows = [];
+  Map<String, dynamic>? _summary;
+  bool _includeCarry = true;
   final _selected = <String>{};
   final _filters = List.generate(4, (_) => TextEditingController());
   String _status = 'ALL';
@@ -63,10 +65,13 @@ class _AccountingPageState extends ConsumerState<AccountingPage> {
     final request = ++_request;
     final company = _company;
     final year = _year;
-    setState(() { _loading = true; _error = null; _rows = []; _reset(); });
+    setState(() { _loading = true; _error = null; _rows = []; _summary = null; _reset(); });
     try {
       final rows = <ManagerInvoiceSummary>[];
+      Map<String, dynamic>? summary;
       if (company != null) {
+        summary = await _repository.accountingSummary(company, year);
+        if (!mounted || request != _request) return;
         var page = 1;
         while (true) {
           final result = await _repository.getPage(companyId: company,
@@ -76,8 +81,20 @@ class _AccountingPageState extends ConsumerState<AccountingPage> {
           if (page >= result.totalPages) break;
           page++;
         }
+        final carryIds = (summary['carryInvoiceIds'] as List? ?? []).map((id) => id.toString()).toSet();
+        if (carryIds.isNotEmpty) {
+          page = 1;
+          while (true) {
+            final result = await _repository.getPage(companyId: company,
+              dateTo: '${year-1}/12/30', page: page, pageSize: 100);
+            if (!mounted || request != _request) return;
+            rows.addAll(result.items.where((r) => !r.isDeletedInArsen && carryIds.contains(r.id)));
+            if (page >= result.totalPages) break;
+            page++;
+          }
+        }
       }
-      if (mounted && request == _request) setState(() { _rows = rows; _loading = false; });
+      if (mounted && request == _request) setState(() { _rows = rows; _summary = summary; _loading = false; });
     } catch (_) {
       if (mounted && request == _request) setState(() { _loading = false; _error = 'دریافت فاکتورها انجام نشد.'; });
     }
@@ -86,7 +103,7 @@ class _AccountingPageState extends ConsumerState<AccountingPage> {
   void _reset() {
     _selected.clear();
     for (final c in _filters) { c.clear(); }
-    _status = 'ALL'; _sort = null; _ascending = false;
+    _status = 'ALL'; _sort = null; _ascending = false; _includeCarry = true;
   }
 
   BigInt _units(String? text) {
@@ -120,7 +137,9 @@ class _AccountingPageState extends ConsumerState<AccountingPage> {
     return _date(DateTime.fromMillisecondsSinceEpoch(day.toInt()*86400000,isUtc:true).toIso8601String());
   }
   List<ManagerInvoiceSummary> get _visible {
+    final carryIds = (_summary?['carryInvoiceIds'] as List? ?? []).toSet();
     final rows = _rows.where((r) {
+      if (!_includeCarry && carryIds.contains(r.id)) return false;
       if (_status != 'ALL' && r.paymentStatus != _status) return false;
       final fields = [r.invoiceDate ?? '',r.invoiceNumber ?? r.arsenFactorId.toString(),_date(r.dueDate),_money(_units(r.remainingAmount))];
       for (var i=0;i<4;i++) {
@@ -147,7 +166,8 @@ class _AccountingPageState extends ConsumerState<AccountingPage> {
   }
   @override
   Widget build(BuildContext context) {
-    final purchases = _rows.where((r)=>r.factorDocType==1);
+    final summary = _summary;
+    String money(String key) => _money(_units(summary?[key]?.toString()));
     final visible = _visible;
     return AppScaffold(title: 'حسابداری', currentDestination: AppShellDestination.accounting,
       body: Padding(padding: const EdgeInsets.all(8), child: Column(children: [
@@ -164,10 +184,22 @@ class _AccountingPageState extends ConsumerState<AccountingPage> {
         else if (_error != null) Expanded(child:Center(child:Text(_error!)))
         else ...[
           Card(child: Padding(padding:const EdgeInsets.all(10),child:Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
-            Text('مانده فاکتورهای خرید این سال: ${_money(_sum(purchases))} ریال'),
-            Text('تعداد فاکتورهای تسویه‌نشده: ${purchases.where(_eligible).length}'),
-            const Text('مانده سال‌های گذشته و آخرین پرداخت: در حال تکمیل'),
+            if (summary != null) ...[
+              Text('مانده ابتدای سال: ${money('openingPayable')} ریال'),
+              Text('خرید طی سال: ${money('purchases')} ریال'),
+              Text('نقد: ${money('cashAllocated')} | چک: ${money('chequesAllocated')} ریال'),
+              Text('تخفیف: ${money('discountsAllocated')} ریال'),
+              Text('مانده محاسباتی پایان دوره: ${money('closingPayable')} ریال'),
+              Text('مانده فعلی سنوات قبل: ${money('currentPriorYearPayable')} ریال'),
+              Text('تعداد فاکتورهای باز فعلی: ${summary['currentUnpaidCount']}'),
+              Text('آخرین پرداخت تخصیص‌یافته: ${_date(summary['latestPaymentDate']?.toString())}'),
+              if (summary['receivable'] == null) const Text('مطالبات فروش: اطلاعات وصول موجود نیست'),
+              if (summary['unclassifiedInvoiceCount'] != 0) Text('اسناد ناقص: ${summary['unclassifiedInvoiceCount']}'),
+              const Text('بازسازی بر اساس تخصیص‌های فعال فعلی؛ نه مانده قطعی دفتر کل.'),
+            ],
           ]))),
+          SwitchListTile(dense: true, title: const Text('نمایش فاکتورهای باز سنوات قبل'), value: _includeCarry,
+            onChanged: (v) => setState(() { _includeCarry = v; if (!v) _selected.removeWhere((id) => (_summary?['carryInvoiceIds'] as List? ?? []).contains(id)); })),
           Row(children:[
             Expanded(child:DropdownButton<String>(value:_status,isExpanded:true,items:const [
               DropdownMenuItem(value:'ALL',child:Text('همه وضعیت‌ها')),
@@ -188,7 +220,7 @@ class _AccountingPageState extends ConsumerState<AccountingPage> {
                 color:WidgetStatePropertyAll(r.isPaid?Colors.green.withValues(alpha:.13):r.paymentStatus=='PARTIAL'?Colors.orange.withValues(alpha:.13):null),
                 onSelectChanged:_eligible(r)?(v)=>setState((){if(v==true && _selected.length<200){_selected.add(r.id);}else if(v!=true){_selected.remove(r.id);}}):null,
                 cells:[
-                  DataCell(Text(r.invoiceDate??'—')),
+                  DataCell(Text(((_summary?['carryInvoiceIds'] as List? ?? []).contains(r.id) ? 'سنواتی · ' : '') + (r.invoiceDate??'—'))),
                   DataCell(Text(r.invoiceNumber??r.arsenFactorId.toString()),onTap:()=>Navigator.of(context).push(MaterialPageRoute(builder:(_)=>InvoiceDetailsPage(invoiceId:r.id,repository:_repository)))),
                   DataCell(Text(_date(r.dueDate))),
                   DataCell(Text(_money(_units(r.remainingAmount)))),
