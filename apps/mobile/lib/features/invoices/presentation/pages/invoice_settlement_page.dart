@@ -667,12 +667,13 @@ class _InvoiceSettlementPageState extends ConsumerState<InvoiceSettlementPage> {
 
   Widget _capacityCard(InvoiceSettlementPreparation data) {
     final active = ref.watch(activeChequesProvider);
+    final closed = ref.watch(closedChequeCommitmentsProvider);
     final settings = ref.watch(appPreferencesProvider);
-    if (active.isLoading || settings.isLoading) return const Text('در حال بررسی ظرفیت دوره‌ها...');
-    if (active.hasError || settings.hasError || active.valueOrNull == null || settings.valueOrNull == null) {
+    if (active.isLoading || settings.isLoading || closed.isLoading) return const Text('در حال بررسی ظرفیت دوره‌ها...');
+    if (active.hasError || settings.hasError || closed.hasError || closed.valueOrNull == null || active.valueOrNull == null || settings.valueOrNull == null) {
       return const Text('ظرفیت دوره‌ها در دسترس نیست؛ اطلاعات تعهدات را بررسی کنید.');
     }
-    final existing = commitmentEligibleCheques(active.valueOrNull!).map((c) =>
+    final existing = commitmentEligibleCheques(active.valueOrNull!, closedIds: closed.valueOrNull!).map((c) =>
       PlannedChequeCommitment(c.dueDate, c.amountRial)).toList();
     final thresholds = settings.valueOrNull!.thresholds;
     final target = _automaticDueDate(data);
@@ -689,7 +690,7 @@ class _InvoiceSettlementPageState extends ConsumerState<InvoiceSettlementPage> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         const Text('ظرفیت دوره‌های پرداخت', style: TextStyle(fontWeight: FontWeight.bold)),
-        const Text('بر اساس چک‌های همگام‌شده روی دستگاه؛ سقف هشدار تنظیمات داشبورد.'),
+        const Text('بر اساس چک‌های همگام‌شده روی دستگاه و وضعیت بانکی دریافتی از سرور؛ سقف هشدار تنظیمات داشبورد.'),
         for (final p in periods) ...[
           const Divider(),
           Text('${_formatJalali(Jalali.fromDateTime(p.start))} تا ${_formatJalali(Jalali.fromDateTime(p.end).addDays(-1))}'),
