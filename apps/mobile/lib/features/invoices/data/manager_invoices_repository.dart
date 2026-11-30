@@ -156,10 +156,7 @@ class ManagerInvoicesRepository {
   Future<Map<String, dynamic>> createSettlement(
     Map<String, dynamic> request,
   ) async {
-    final payload = await _apiClient.post(
-      '${ApiConstants.invoicesEndpoint}/settlement',
-      body: request,
-    );
+    final payload = await recovery.submit('${ApiConstants.invoicesEndpoint}/settlement', request);
     if (payload is! Map<String, dynamic>) {
       throw const ApiDecodingException(
         'Expected a JSON object from the settlement endpoint.',
