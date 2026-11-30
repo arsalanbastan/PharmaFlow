@@ -1,0 +1,49 @@
+name: Accounting development checks
+on:
+  push:
+    branches: [feature/accounting-management]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: test
+          POSTGRES_PASSWORD: test
+          POSTGRES_DB: pharmaflow_test
+        ports: ['5432:5432']
+        options: --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      DATABASE_URL: postgresql://test:test@127.0.0.1:5432/pharmaflow_test
+    defaults:
+      run:
+        working-directory: backend/pharmaflow-api
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: backend/pharmaflow-api/package-lock.json
+      - run: npm ci
+      - run: npm run build
+      - run: npx prisma migrate deploy
+      - run: npm test -- --runInBand invoices cheques
+  manager:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/mobile
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.44.7'
+          channel: stable
+      - run: flutter pub get
+      - run: flutter analyze --no-pub --no-fatal-infos lib/features/invoices lib/features/dashboard lib/core/router lib/shared/app_shell lib/core/sync/cheque_pull_merge_service.dart
+      - run: flutter test test/settlement_period_capacity_test.dart test/cheque_pull_merge_service_test.dart
