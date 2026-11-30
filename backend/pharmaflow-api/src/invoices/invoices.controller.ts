@@ -69,6 +69,12 @@ export class InvoicesController {
     return this.invoices.closedChequeCommitments();
   }
 
+  @Post('accounting/companies/:companyId/offsets')
+  createOffset(@Param('companyId') companyId: string,
+    @Body() body: { id: string; invoiceIds: string[]; amount: string; effectiveDate: string; reference: string; description: string }) {
+    return this.invoices.createCompanyOffset(companyId, body);
+  }
+
   @Get('accounting/companies/:companyId/receivables')
   listReceivables(@Param('companyId') companyId: string) {
     return this.invoices.listReceivableEntries(companyId);
