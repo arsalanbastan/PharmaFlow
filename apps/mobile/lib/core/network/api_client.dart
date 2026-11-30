@@ -27,6 +27,8 @@ class ApiClient {
   final AuthTokenStorage _authTokenStorage;
   final Future<String?> Function()? _actorDisplayNameProvider;
 
+  String get financialRecoveryScope => _appConfig.baseUrl;
+
   Duration get _timeout {
     final override = _timeoutOverride;
     if (override != null) {
