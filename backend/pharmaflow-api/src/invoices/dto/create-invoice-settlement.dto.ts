@@ -77,6 +77,10 @@ class ManualInvoiceAllocationDto {
 }
 
 export class CreateInvoiceSettlementDto {
+  @IsOptional()
+  @IsUUID('4')
+  requestId?: string;
+
   @IsArray()
   @ArrayMinSize(1)
   @ArrayMaxSize(200)
