@@ -86,6 +86,17 @@ export class InvoicesController {
     return this.invoices.createReceivableEntry(companyId, body);
   }
 
+  @Get('accounting/companies/:companyId/opening-adjustments')
+  listOpeningAdjustments(@Param('companyId') companyId: string) {
+    return this.invoices.listOpeningAdjustments(companyId);
+  }
+
+  @Post('accounting/companies/:companyId/opening-adjustments')
+  createOpeningAdjustment(@Param('companyId') companyId: string,
+    @Body() body: {id:string;effectiveDate:string;amount:string;reason:string}) {
+    return this.invoices.createOpeningAdjustment(companyId,body);
+  }
+
   @Get('accounting/companies')
   accountingCompanies() {
     return this.invoices.accountingCompanies();
