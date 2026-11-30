@@ -292,7 +292,28 @@ export class InvoicesService {
 
   async createSettlement(dto: CreateInvoiceSettlementDto) {
     const invoiceIds = this.uniqueInvoiceIds(dto.invoiceIds);
-    const chequeAmount = new Prisma.Decimal(dto.cheque?.amount ?? 0);
+    if (dto.cheque != null && dto.cheques != null) {
+      throw new BadRequestException('Use either cheque or cheques, not both.');
+    }
+    const cheques = dto.cheques ?? (dto.cheque == null ? [] : [dto.cheque]);
+    const chequeKeys = new Set<string>();
+    for (const cheque of cheques) {
+      const key = cheque.bankAccountId + ':' + cheque.chequeNumber.trim();
+      if (!cheque.chequeNumber.trim() || chequeKeys.has(key)) {
+        throw new BadRequestException('Duplicate or empty cheque number in settlement.');
+      }
+      if (dto.cheques != null && !cheque.dueDate) {
+        throw new BadRequestException('Every cheque requires a due date.');
+      }
+      chequeKeys.add(key);
+    }
+    const chequeAmount = cheques.reduce((sum, cheque) => sum.plus(cheque.amount), new Prisma.Decimal(0));
+    const combinedChequeDueDate = cheques.length > 0 && cheques.every(cheque => cheque.dueDate)
+      ? weightedMaturity(cheques.map(cheque => ({
+          amount: new Prisma.Decimal(cheque.amount).toFixed(4),
+          date: cheque.dueDate!.slice(0, 10),
+        })))
+      : null;
     const cashAmount = new Prisma.Decimal(dto.cash?.amount ?? 0);
     const discountAmount = new Prisma.Decimal(dto.discountAmount ?? 0);
     const requestedTotal = chequeAmount.plus(cashAmount).plus(discountAmount);
@@ -341,30 +362,31 @@ export class InvoicesService {
 
         await this.validateSettlementBankAccounts(tx, dto);
 
-        let chequeId: string | null = null;
+        const chequeIds: string[] = [];
         let cashPaymentId: string | null = null;
 
-        if (dto.cheque != null) {
+        for (const cheque of cheques) {
+          const amount = new Prisma.Decimal(cheque.amount);
           const payment = await tx.cheque.create({
             data: {
-              chequeNumber: dto.cheque.chequeNumber.trim(),
-              amount: chequeAmount,
-              chequeDate: new Date(dto.cheque.chequeDate),
+              chequeNumber: cheque.chequeNumber.trim(),
+              amount,
+              chequeDate: new Date(cheque.chequeDate),
               dueDate:
-                dto.cheque.dueDate == null
+                cheque.dueDate == null
                   ? null
-                  : new Date(dto.cheque.dueDate),
+                  : new Date(cheque.dueDate),
               companyId: invoices[0].company.id,
-              bankAccountId: dto.cheque.bankAccountId,
+              bankAccountId: cheque.bankAccountId,
               status: 'ISSUED',
               isRegisteredInSayad: false,
               description:
-                dto.cheque.description?.trim() || dto.notes?.trim() || null,
+                cheque.description?.trim() || dto.notes?.trim() || null,
             },
           });
-          chequeId = payment.id;
+          chequeIds.push(payment.id);
           const allocations = this.allocateAmount(
-            chequeAmount,
+            amount,
             invoices,
             remainingByInvoice,
           );
@@ -427,7 +449,9 @@ export class InvoicesService {
         const result = {
           invoiceIds,
           company: invoices[0].company,
-          chequeId,
+          chequeId: chequeIds[0] ?? null,
+          chequeIds,
+          combinedChequeDueDate,
           cashPaymentId,
           chequeAmount: chequeAmount.toString(),
           cashAmount: cashAmount.toString(),
@@ -442,7 +466,7 @@ export class InvoicesService {
           {
             action: 'CREATE_INVOICE_SETTLEMENT',
             entityType: 'ARSEN_INVOICE_SETTLEMENT',
-            entityId: chequeId ?? cashPaymentId ?? invoiceIds[0],
+            entityId: chequeIds[0] ?? cashPaymentId ?? invoiceIds[0],
             after: result,
           },
           tx,
@@ -723,6 +747,7 @@ export class InvoicesService {
   ) {
     const requested = [
       dto.cheque?.bankAccountId,
+      ...(dto.cheques ?? []).map(cheque => cheque.bankAccountId),
       dto.cash?.bankAccountId,
     ].filter((value): value is string => value != null);
     const unique = [...new Set(requested)];
