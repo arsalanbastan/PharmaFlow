@@ -37,6 +37,7 @@ model Company {
   arsenCompanyMappings   ArsenCompanyMapping[]
   arsenInvoices           ArsenInvoice[]
   receivableEntries       CompanyReceivableEntry[]
+  offsets                 CompanyOffset[]
 
   @@map("companies")
 }
@@ -105,6 +106,7 @@ model ArsenInvoice {
   chequeAllocations      ChequeInvoiceAllocation[]
   cashPaymentAllocations CashPaymentInvoiceAllocation[]
   discountAllocations    InvoiceDiscountAllocation[]
+  offsetAllocations      InvoiceOffsetAllocation[]
 
   @@index([companyId, ingestSequence(sort: Desc)])
   @@index([factorDocType, ingestSequence(sort: Desc)])
@@ -795,4 +797,33 @@ model CompanyReceivableEntry {
   @@unique([companyId, kind, reference])
   @@index([companyId, effectiveDate])
   @@map("company_receivable_entries")
+}
+
+
+model CompanyOffset {
+  id String @id @db.Uuid
+  companyId String @db.Uuid
+  amount Decimal @db.Decimal(20,4)
+  effectiveDate DateTime @db.Date
+  reference String
+  description String
+  requestHash String @db.VarChar(64)
+  createdAt DateTime @default(now())
+  company Company @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  allocations InvoiceOffsetAllocation[]
+  @@unique([companyId, reference])
+  @@index([companyId, effectiveDate])
+  @@map("company_offsets")
+}
+
+model InvoiceOffsetAllocation {
+  id String @id @default(uuid()) @db.Uuid
+  invoiceId String @db.Uuid
+  offsetId String @db.Uuid
+  amount Decimal @db.Decimal(20,4)
+  invoice ArsenInvoice @relation(fields: [invoiceId], references: [id], onDelete: Restrict)
+  offset CompanyOffset @relation(fields: [offsetId], references: [id], onDelete: Restrict)
+  @@unique([invoiceId, offsetId])
+  @@index([offsetId])
+  @@map("invoice_offset_allocations")
 }
