@@ -10,6 +10,7 @@ import '../../domain/manager_invoice.dart';
 import 'invoice_settlement_page.dart';
 import 'invoices_page.dart';
 import 'receivables_page.dart';
+import 'financial_recovery_page.dart';
 import 'company_offset_dialog.dart';
 
 class AccountingPage extends ConsumerStatefulWidget {
@@ -163,6 +164,11 @@ class _AccountingPageState extends ConsumerState<AccountingPage> {
     });
     return rows;
   }
+  Future<void> _openRecovery() async {
+    await Navigator.of(context).push(MaterialPageRoute(builder: (_) =>
+      FinancialRecoveryPage(repository: _repository)));
+    if (mounted) await _load();
+  }
   Future<void> _openReceivables() async {
     final company = _company;
     if (company == null) return;
@@ -207,6 +213,8 @@ class _AccountingPageState extends ConsumerState<AccountingPage> {
             onChanged:(v){if(v!=null){setState(()=>_year=v);_load();}}),
           IconButton(onPressed:_loading?null:(_companies.isEmpty?_loadCompanies:_load),icon:const Icon(Icons.refresh)),
         ]),
+        OutlinedButton.icon(onPressed: _openRecovery, icon: const Icon(Icons.restore),
+          label: const Text('عملیات مالی ناتمام / بازیابی')),
         if (_loading) const Expanded(child:Center(child:CircularProgressIndicator()))
         else if (_error != null) Expanded(child:Center(child:Text(_error!)))
         else ...[
