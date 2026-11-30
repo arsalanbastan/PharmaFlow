@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:shamsi_date/shamsi_date.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../../../settings/presentation/providers/communication_settings_provider.dart';
 import '../../data/manager_invoices_repository.dart';
@@ -619,7 +621,7 @@ class _InvoiceDetailsPageState extends State<InvoiceDetailsPage> {
               );
             }
 
-            return _InvoiceDetailsBody(invoice: snapshot.data!);
+            return _InvoiceDetailsBody(invoice: snapshot.data!, repository: widget.repository);
           },
         ),
       ),
@@ -628,7 +630,9 @@ class _InvoiceDetailsPageState extends State<InvoiceDetailsPage> {
 }
 
 class _InvoiceDetailsBody extends StatelessWidget {
-  const _InvoiceDetailsBody({required this.invoice});
+  const _InvoiceDetailsBody({required this.invoice, required this.repository});
+
+  final ManagerInvoicesRepository repository;
 
   final ManagerInvoiceDetails invoice;
 
@@ -734,6 +738,8 @@ class _InvoiceDetailsBody extends StatelessWidget {
           ),
         ),
         const SizedBox(height: 12),
+        _SettlementHistory(invoiceId: invoice.id, repository: repository),
+        const SizedBox(height: 12),
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 4),
           child: Text(
@@ -749,6 +755,90 @@ class _InvoiceDetailsBody extends StatelessWidget {
         ),
       ],
     );
+  }
+}
+
+class _SettlementHistory extends StatefulWidget {
+  const _SettlementHistory({required this.invoiceId, required this.repository});
+  final String invoiceId;
+  final ManagerInvoicesRepository repository;
+  @override
+  State<_SettlementHistory> createState() => _SettlementHistoryState();
+}
+
+class _SettlementHistoryState extends State<_SettlementHistory> {
+  late Future<List<Map<String, dynamic>>> _history;
+  @override
+  void initState() {
+    super.initState();
+    _history = widget.repository.settlementHistory(widget.invoiceId);
+  }
+  String _date(Object? value) {
+    final date = DateTime.tryParse(value?.toString() ?? '');
+    if (date == null) return '—';
+    final j = Jalali.fromDateTime(date.toLocal());
+    return '${j.year}/${j.month.toString().padLeft(2,'0')}/${j.day.toString().padLeft(2,'0')}';
+  }
+  String _status(Map<String,dynamic> row) {
+    if (row['deleted'] == true) return 'حذف‌شده';
+    return switch (row['status']?.toString().toUpperCase()) {
+      'ISSUED' => 'صادرشده؛ وصول تأیید نشده',
+      'REGISTERED' => 'ثبت‌شده؛ وصول تأیید نشده',
+      'CANCELLED' || 'VOIDED' => 'ابطال‌شده',
+      'BOUNCED' => 'برگشتی',
+      'CLEARED' => 'وصول‌شده',
+      'BANK_DEPOSIT' => 'واریز بانکی',
+      'POS_PAYMENT' => 'کارتخوان',
+      _ => row['type'] == 'DISCOUNT' ? 'تخفیف' : 'وضعیت نامشخص',
+    };
+  }
+  Future<void> _open(String type, String id) async {
+    try {
+      final uri = await widget.repository.settlementAttachmentUrl(type,id);
+      if (!await launchUrl(uri, mode: LaunchMode.externalApplication)) throw StateError('Cannot open attachment');
+    } catch (_) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('باز کردن پیوست انجام نشد.')));
+    }
+  }
+  @override
+  Widget build(BuildContext context) {
+    return Card(child: Padding(padding: const EdgeInsets.all(12), child: Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Row(children: [
+          const Expanded(child: Text('سوابق تسویه', style: TextStyle(fontWeight: FontWeight.bold))),
+          IconButton(onPressed: () => setState(() => _history = widget.repository.settlementHistory(widget.invoiceId)), icon: const Icon(Icons.refresh)),
+        ]),
+        FutureBuilder<List<Map<String,dynamic>>>(future: _history, builder: (context,snapshot) {
+          if (snapshot.connectionState != ConnectionState.done) return const Center(child: CircularProgressIndicator());
+          if (snapshot.hasError) return const Text('دریافت سوابق انجام نشد؛ دوباره تلاش کنید.');
+          final rows = snapshot.data ?? [];
+          if (rows.isEmpty) return const Text('سابقه تسویه‌ای ثبت نشده است.');
+          return Column(children: [
+            for (final row in rows) Card(
+              color: row['active'] == false ? Theme.of(context).colorScheme.errorContainer : null,
+              child: Padding(padding: const EdgeInsets.all(10), child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                  Text(switch (row['type']) {'CHEQUE' => 'چک', 'CASH' => 'واریز', _ => 'تخفیف'}, style: const TextStyle(fontWeight: FontWeight.bold)),
+                  _DetailRow(label: 'مبلغ تخصیص', value: _formatAmount(row['amount']?.toString())),
+                  if (row['paymentAmount'] != null) _DetailRow(label: 'مبلغ کل پرداخت', value: _formatAmount(row['paymentAmount'].toString())),
+                  _DetailRow(label: 'تاریخ', value: _date(row['date'])),
+                  _DetailRow(label: 'وضعیت', value: _status(row)),
+                  if (row['reference'] != null) _DetailRow(label: 'شماره / پیگیری', value: row['reference'].toString()),
+                  if (row['dueDate'] != null) _DetailRow(label: 'سررسید', value: _date(row['dueDate'])),
+                  if (row['type'] == 'CHEQUE') _DetailRow(label: 'صیاد', value: row['isRegisteredInSayad'] == true ? 'ثبت شده' : 'ثبت نشده / نامشخص'),
+                  if (row['bank'] is Map) _DetailRow(label: 'بانک', value: '${row['bank']['bankName'] ?? ''} — ${row['bank']['accountTitle'] ?? ''}'),
+                  if (row['description'] != null) _DetailRow(label: 'توضیحات', value: row['description'].toString()),
+                  if (row['active'] == false) const Text('این پرداخت در مانده معتبر محاسبه نمی‌شود.'),
+                  for (final attachment in (row['attachments'] as List? ?? []))
+                    TextButton.icon(onPressed: () => _open(row['type'].toString(),attachment['id'].toString()),
+                      icon: const Icon(Icons.attach_file), label: Text(attachment['fileName'].toString())),
+                ],
+              )),
+            ),
+          ]);
+        }),
+      ],
+    )));
   }
 }
 
