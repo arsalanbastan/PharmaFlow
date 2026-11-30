@@ -765,3 +765,13 @@ model ArsenSyncError {
   @@index([lastSeenAt(sort: Desc)])
   @@map("arsen_sync_errors")
 }
+
+
+model InvoiceSettlementRequest {
+  id String @id @db.Uuid
+  requestHash String @db.VarChar(64)
+  result Json
+  createdAt DateTime @default(now())
+
+  @@map("invoice_settlement_requests")
+}
