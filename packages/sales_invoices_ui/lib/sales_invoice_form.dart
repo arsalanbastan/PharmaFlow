@@ -103,6 +103,7 @@ class StaffInvoiceForm extends StatefulWidget {
     this.posBridgeRequest = staffPosBridgeRequest,
     this.onHistory,
     this.onSharePdf,
+    this.pickCompany,
     super.key,
   });
 
@@ -111,12 +112,16 @@ class StaffInvoiceForm extends StatefulWidget {
   final VoidCallback? onHistory;
   final Future<void> Function(SalesInvoiceDetails)? onSharePdf;
   final PosBridgeRequest posBridgeRequest;
+  final Future<({String id, String name})?> Function(BuildContext)? pickCompany;
   @override
   State<StaffInvoiceForm> createState() => _StaffInvoiceFormState();
 }
 
 class _StaffInvoiceFormState extends State<StaffInvoiceForm>
     with WidgetsBindingObserver {
+  ({String id, String name})? _company;
+  String _settlementMode = 'CASH';
+  Map<String,dynamic>? _pendingCompanySale;
   final buyer = TextEditingController();
   final nationalId = TextEditingController();
   final phone = TextEditingController();
@@ -491,6 +496,9 @@ class _StaffInvoiceFormState extends State<StaffInvoiceForm>
     }
     setState(() {
       lines.clear();
+      _company = null;
+      _settlementMode = 'CASH';
+      _pendingCompanySale = null;
       suggestions = [];
       _posPayment = null;
       _posOutcomeUnknown = false;
@@ -790,7 +798,7 @@ class _StaffInvoiceFormState extends State<StaffInvoiceForm>
   }
 
   Future<void> _sendAmountToPos() async {
-    if (_posSending || _posPayment != null || _posOutcomeUnknown) return;
+    if (_company != null || _posSending || _posPayment != null || _posOutcomeUnknown) return;
     final payableRial = payable.round();
     if (payableRial < 1000) {
       notify('مبلغ قابل پرداخت باید حداقل ۱٬۰۰۰ ریال باشد.');
@@ -951,7 +959,7 @@ class _StaffInvoiceFormState extends State<StaffInvoiceForm>
     }
     setState(() => saving = true);
     try {
-      final invoice = await widget.api.create({
+      final body = <String,dynamic>{
         'issueDate': date.toDateTime().toIso8601String(),
         'invoiceType': invoiceType,
         if (buyer.text.trim().isNotEmpty) 'buyerName': buyer.text.trim(),
@@ -972,7 +980,20 @@ class _StaffInvoiceFormState extends State<StaffInvoiceForm>
               },
             )
             .toList(),
-      });
+      };
+      if (_company != null && _pendingCompanySale == null) {
+        final confirmation = await showDialog<bool>(context:context,builder:(ctx)=>AlertDialog(
+          title: const Text('تأیید فروش شرکتی'),
+          content: Text(_settlementMode == 'CREDIT'
+            ? 'کل مبلغ فاکتور به مطالبات شرکت اضافه می‌شود: ${payable.round()} ریال (مبلغ نهایی در سرور محاسبه می‌شود).'
+            : 'دریافت کامل وجه را تأیید می‌کنید؟ مطالبه ایجاد نمی‌شود.'),
+          actions:[TextButton(onPressed:()=>Navigator.pop(ctx,false),child:const Text('انصراف')),
+            FilledButton(onPressed:()=>Navigator.pop(ctx,true),child:const Text('تأیید'))]));
+        if (confirmation != true || !mounted) return;
+        _pendingCompanySale = {...body,'buyerCompanyId':_company!.id,'settlementMode':_settlementMode};
+      }
+      final invoice = await widget.api.create(_pendingCompanySale ?? body);
+      _pendingCompanySale = null;
       if (!mounted) return;
       final action = await Navigator.push<String>(
         context,
@@ -1184,6 +1205,7 @@ class _StaffInvoiceFormState extends State<StaffInvoiceForm>
             final posButton = FilledButton.tonalIcon(
               onPressed:
                   saving ||
+                      _company != null ||
                       _posSending ||
                       _posPayment != null ||
                       _posOutcomeUnknown
@@ -1305,7 +1327,28 @@ class _StaffInvoiceFormState extends State<StaffInvoiceForm>
                       if (value != null) setState(() => invoiceType = value);
                     },
                   ),
+                  if (widget.pickCompany != null) ...[
+                    OutlinedButton.icon(
+                      onPressed: saving || _pendingCompanySale != null || _posPayment != null || _posSending || _posOutcomeUnknown ? null : () async {
+                        final company = await widget.pickCompany!(context);
+                        if (!mounted || company == null) return;
+                        setState(() { _company = company; buyer.text = company.name; });
+                      },
+                      icon: const Icon(Icons.business_outlined),
+                      label: Text(_company?.name ?? 'انتخاب شرکت طرف حساب (اختیاری)'),
+                    ),
+                    if (_company != null) ...[
+                      DropdownButton<String>(value:_settlementMode,isExpanded:true,
+                        items:const [DropdownMenuItem(value:'CASH',child:Text('فروش نقدی — دریافت کامل')),
+                          DropdownMenuItem(value:'CREDIT',child:Text('فروش نسیه — ثبت مطالبه'))],
+                        onChanged:saving || _pendingCompanySale != null ? null : (v){if(v!=null){setState(()=>_settlementMode=v);}}),
+                      Text(_settlementMode=='CREDIT'?'مطالبه پیشنهادی: ${payable.round()} ریال':'مطالبه جدید: صفر'),
+                      TextButton(onPressed:saving || _pendingCompanySale != null ? null : ()=>setState((){_company=null;buyer.clear();}),child:const Text('حذف انتخاب شرکت')),
+                    ],
+                    if (_pendingCompanySale != null) const Text('درخواست فروش شرکتی در انتظار تأیید؛ صدور مجدد همان اطلاعات اولیه را ارسال می‌کند.'),
+                  ],
                   TextField(
+                    readOnly: _company != null,
                     controller: buyer,
                     textAlign: TextAlign.right,
                     decoration: const InputDecoration(
