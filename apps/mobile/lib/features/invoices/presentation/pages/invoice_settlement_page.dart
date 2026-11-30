@@ -43,7 +43,63 @@ class _InvoiceSettlementPageState extends State<InvoiceSettlementPage> {
   int _graceDays = 0;
 
   BigInt? _units(String value) {
-    final match = RegExp(r'^(\d+)(?:\.(\d{1,4}))?
+    final match = RegExp(r'^(\d+)(?:\.(\d{1,4}))?$').firstMatch(value.replaceAll(',', '').trim());
+    if (match == null) return null;
+    return BigInt.parse(match.group(1)!) * BigInt.from(10000) +
+        BigInt.parse((match.group(2) ?? '').padRight(4, '0'));
+  }
+
+  Jalali? _initialMaturity(InvoiceSettlementPreparation data) {
+    final date = DateTime.tryParse(data.weightedDueDate ?? '');
+    return date == null ? null : Jalali.fromDateTime(date);
+  }
+
+  Jalali? _computedMaturity(InvoiceSettlementPreparation data) {
+    if (!_useCheque) return null;
+    final cash = _useCash ? _units(_cashAmountController.text) : BigInt.zero;
+    final cheque = _units(_chequeAmountController.text);
+    final discount = _discountController.text.trim().isEmpty ? BigInt.zero : _units(_discountController.text);
+    final total = _units(data.totalRemainingAmount);
+    if (cash == null || cheque == null || discount == null || total == null ||
+        cheque <= BigInt.zero || cash + cheque + discount > total) return null;
+    // Match server allocation: cash and cheque settle the oldest maturities first;
+    // discounts consume the remaining selected balance, without a cash time value.
+    var payable = cash + cheque;
+    var moment = BigInt.zero;
+    final invoices = [...data.invoices]..sort((a, b) {
+      final order = (a.dueDate ?? '9999-12-31').compareTo(b.dueDate ?? '9999-12-31');
+      return order != 0 ? order : a.id.compareTo(b.id);
+    });
+    for (final invoice in invoices) {
+      if (payable == BigInt.zero) break;
+      final date = DateTime.tryParse(invoice.dueDate ?? '');
+      final amount = _units(invoice.remainingAmount);
+      if (date == null || amount == null) return null;
+      final allocated = amount < payable ? amount : payable;
+      final days = DateTime.utc(date.year, date.month, date.day).millisecondsSinceEpoch ~/ 86400000;
+      moment += allocated * BigInt.from(days);
+      payable -= allocated;
+    }
+    if (payable != BigInt.zero) return null;
+    final cashDate = _cashDate.toDateTime();
+    final cashDays = DateTime.utc(cashDate.year, cashDate.month, cashDate.day).millisecondsSinceEpoch ~/ 86400000;
+    final numerator = moment - cash * BigInt.from(cashDays);
+    var rounded = numerator ~/ cheque;
+    final rem = numerator - rounded * cheque;
+    if (rem >= BigInt.zero && rem * BigInt.from(2) >= cheque) rounded += BigInt.one;
+    if (rem < BigInt.zero && -rem * BigInt.from(2) > cheque) rounded -= BigInt.one;
+    if (rounded.abs() > BigInt.from(100000)) return null;
+    final result = DateTime.fromMillisecondsSinceEpoch(rounded.toInt() * 86400000, isUtc: true);
+    return Jalali.fromDateTime(result);
+  }
+
+  Jalali? _automaticDueDate(InvoiceSettlementPreparation data) {
+    final date = _computedMaturity(data);
+    if (date == null) return null;
+    final civil = date.toDateTime();
+    return Jalali.fromDateTime(DateTime.utc(civil.year, civil.month, civil.day).add(Duration(days: _graceDays)));
+  }
+
   Jalali _cashDate = Jalali.now();
 
   @override
@@ -151,6 +207,7 @@ class _InvoiceSettlementPageState extends State<InvoiceSettlementPage> {
     try {
       await widget.repository.createSettlement(<String, dynamic>{
         'invoiceIds': widget.invoiceIds,
+        'allocationOrder': 'OLDEST_DUE_FIRST',
         if (_useCheque)
           'cheque': <String, dynamic>{
             'amount': _amount(_chequeAmountController),
@@ -302,7 +359,7 @@ class _InvoiceSettlementPageState extends State<InvoiceSettlementPage> {
             Card(child: Padding(padding: const EdgeInsets.all(12), child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Text(_computedMaturity(data) == null ? 'رأس خودکار: برای تسویه کامل بدون تخفیف قابل محاسبه است؛ در سایر موارد تاریخ توافقی را انتخاب کنید.' : 'رأس چک: ${_formatJalali(_computedMaturity(data)!)}'),
+                Text(_computedMaturity(data) == null ? 'رأس خودکار قابل محاسبه نیست؛ مبلغ و موعد فاکتورها را بررسی کنید یا تاریخ توافقی را انتخاب کنید.' : 'رأس چک: ${_formatJalali(_computedMaturity(data)!)}'),
                 Row(children: [
                   const Expanded(child: Text('اضافه مهلت (روز)')),
                   IconButton(onPressed: _graceDays == 0 || _saving ? null : () => setState(() { _graceDays--; _chequeDueDate = null; }), icon: const Icon(Icons.remove)),
