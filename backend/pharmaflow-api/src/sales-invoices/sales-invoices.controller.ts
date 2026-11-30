@@ -1,5 +1,6 @@
 import {
   Body,
+  BadRequestException,
   Controller,
   Get,
   Param,
@@ -46,7 +47,16 @@ export class SalesInvoicesController {
   @Roles('STAFF', 'MANAGER')
   @Post()
   create(@Body() dto: CreateSalesInvoiceDto) {
+    if (dto.buyerCompanyId != null || dto.settlementMode != null || dto.accountingRequestId != null) {
+      throw new BadRequestException('Use the Manager company sales endpoint.');
+    }
     return this.salesInvoices.create(dto);
+  }
+
+  @Roles('MANAGER')
+  @Post('company')
+  createCompanySale(@Body() dto: CreateSalesInvoiceDto) {
+    return this.salesInvoices.createCompanySale(dto);
   }
 
   @Roles('STAFF', 'MANAGER')
