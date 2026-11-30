@@ -38,6 +38,7 @@ jobs:
       - run: npm test -- --runInBand invoices cheques price-increases orders auth staff-settings
       - run: node test/accounting-sales.integration.cjs
       - run: node test/accounting-offset.integration.cjs
+      - run: node test/accounting-existing-payments.integration.cjs
       - run: node test/price-increases.integration.cjs
   manager:
     runs-on: ubuntu-latest
