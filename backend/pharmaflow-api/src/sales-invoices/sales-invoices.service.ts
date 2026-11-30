@@ -30,12 +30,20 @@ export class SalesInvoicesService {
     private readonly auditLog: AuditLogService,
   ) {}
 
-  profile() {
-    return this.prisma.salesInvoiceProfile.upsert({
-      where: { id: 'default' },
-      create: { id: 'default', sellerName: 'داروخانه دکتر خسروانی', manualServiceTariff: 81000, freeServiceTariff: 727000 },
-      update: {},
-    });
+  async profile() {
+    try {
+      return await this.prisma.salesInvoiceProfile.upsert({
+        where: { id: 'default' },
+        create: { id: 'default', sellerName: 'داروخانه دکتر خسروانی', manualServiceTariff: 81000, freeServiceTariff: 727000 },
+        update: {},
+      });
+    } catch (error) {
+      // Concurrent first use can race on the singleton insert.
+      if (!(error instanceof Prisma.PrismaClientKnownRequestError) || error.code !== 'P2002') throw error;
+      const existing = await this.prisma.salesInvoiceProfile.findUnique({ where: { id: 'default' } });
+      if (!existing) throw error;
+      return existing;
+    }
   }
 
   updateProfile(dto: UpdateSalesInvoiceProfileDto) {
