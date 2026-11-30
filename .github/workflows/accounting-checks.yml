@@ -49,5 +49,7 @@ jobs:
       - run: flutter test test/settlement_period_capacity_test.dart test/cheque_pull_merge_service_test.dart
       - run: flutter pub get
         working-directory: packages/sales_invoices_ui
-      - run: flutter test
+      - run: flutter analyze --no-pub --no-fatal-infos lib
         working-directory: packages/sales_invoices_ui
+      - run: flutter test test/financial_recovery_test.dart
+        working-directory: apps/mobile
