@@ -1,4 +1,5 @@
 import { Prisma } from '@prisma/client';
+import { createHash } from 'node:crypto';
 import {
   BadRequestException,
   ConflictException,
@@ -377,6 +378,25 @@ export class InvoicesService {
   }
 
   async createSettlement(dto: CreateInvoiceSettlementDto) {
+    const canonical = (value: unknown): unknown => {
+      if (Array.isArray(value)) return value.map(canonical);
+      if (value !== null && typeof value === 'object') {
+        return Object.fromEntries(Object.entries(value).filter(([key, v]) => key !== 'requestId' && v !== undefined)
+          .sort(([a],[b]) => a < b ? -1 : a > b ? 1 : 0).map(([key,v]) => [key, canonical(v)]));
+      }
+      return value;
+    };
+    const requestId = dto.requestId;
+    const requestHash = createHash('sha256').update(JSON.stringify(canonical(dto))).digest('hex');
+    const replay = async () => {
+      if (!requestId) return null;
+      const previous = await this.prisma.invoiceSettlementRequest.findUnique({ where: { id: requestId } });
+      if (!previous) return null;
+      if (previous.requestHash !== requestHash) throw new ConflictException('Settlement request ID was already used with different data.');
+      return previous.result;
+    };
+    const previous = await replay();
+    if (previous !== null) return previous;
     const invoiceIds = this.uniqueInvoiceIds(dto.invoiceIds);
     if (dto.cheque != null && dto.cheques != null) {
       throw new BadRequestException('Use either cheque or cheques, not both.');
@@ -410,8 +430,12 @@ export class InvoicesService {
       );
     }
 
-    return this.prisma.$transaction(
+    try {
+      return await this.prisma.$transaction(
       async (tx) => {
+        if (requestId) {
+          await tx.invoiceSettlementRequest.create({ data: { id: requestId, requestHash, result: {} } });
+        }
         await tx.$queryRaw`SELECT "id" FROM "arsen_invoices" WHERE "id"::text IN (${Prisma.join(invoiceIds)}) FOR UPDATE`;
 
         const rows = await tx.arsenInvoice.findMany({
@@ -581,10 +605,19 @@ export class InvoicesService {
           tx,
         );
 
+        if (requestId) await tx.invoiceSettlementRequest.update({
+          where: { id: requestId }, data: { result: result as Prisma.InputJsonValue },
+        });
         return result;
       },
       { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
     );
+    } catch (error) {
+      // A concurrent retry may have committed the original request first.
+      const committed = await replay();
+      if (committed !== null) return committed;
+      throw error;
+    }
   }
 
   private buildWhere(
