@@ -98,6 +98,7 @@ export class InvoicesService {
           invoiceNumber: row.invoiceNumber,
           invoiceDate: row.invoiceDate,
           settlementDate: row.settlementDate,
+          dueDate: invoiceDueDate(row),
           factorDocType: row.factorDocType,
           factorDocTypeName: row.factorDocTypeName,
           factorPayablePrice: this.decimalString(row.factorPayablePrice),
@@ -113,6 +114,16 @@ export class InvoicesService {
       totalCount,
       totalPages,
     };
+  }
+
+  async accountingCompanies() {
+    const rows = await this.prisma.arsenInvoice.findMany({
+      where: { isDeletedInArsen: false },
+      distinct: ['companyId'],
+      select: { company: { select: { id: true, name: true } } },
+      orderBy: { companyId: 'asc' },
+    });
+    return rows.map(row => row.company);
   }
 
   async findOne(id: string) {
