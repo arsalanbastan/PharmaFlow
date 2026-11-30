@@ -10,6 +10,7 @@ import '../../domain/manager_invoice.dart';
 import 'invoice_settlement_page.dart';
 import 'invoices_page.dart';
 import 'receivables_page.dart';
+import 'company_offset_dialog.dart';
 
 class AccountingPage extends ConsumerStatefulWidget {
   const AccountingPage({super.key});
@@ -170,6 +171,20 @@ class _AccountingPageState extends ConsumerState<AccountingPage> {
       ReceivablesPage(companyId: company, companyName: name, repository: _repository)));
     if (mounted) await _load();
   }
+  Future<void> _offset() async {
+    final company = _company;
+    if (company == null || _selected.isEmpty) return;
+    final selected = _selected.toList();
+    final payable = _sum(_picked);
+    final receivable = _units(_summary?['receivable']?.toString());
+    if (receivable <= BigInt.zero) return;
+    final limit = payable < receivable ? payable : receivable;
+    final name = _companies.firstWhere((c) => c.id == company).name;
+    await showDialog<bool>(context: context, barrierDismissible: false, builder: (_) =>
+      CompanyOffsetDialog(companyId: company, companyName: name, invoiceIds: selected,
+        payableUnits: payable, receivableUnits: receivable, limitUnits: limit, repository: _repository));
+    if (mounted) await _load();
+  }
   Future<void> _settle() async {
     if (_selected.isEmpty) return;
     final done = await Navigator.of(context).push<bool>(MaterialPageRoute(builder: (_) =>
@@ -201,6 +216,7 @@ class _AccountingPageState extends ConsumerState<AccountingPage> {
               Text('خرید طی سال: ${money('purchases')} ریال'),
               Text('نقد: ${money('cashAllocated')} | چک: ${money('chequesAllocated')} ریال'),
               Text('تخفیف: ${money('discountsAllocated')} ریال'),
+              Text('تهاتر طی سال: ${money('offsetsAllocated')} ریال'),
               Text('مانده محاسباتی پایان دوره: ${money('closingPayable')} ریال'),
               Text('مانده فعلی سنوات قبل: ${money('currentPriorYearPayable')} ریال'),
               Text('تعداد فاکتورهای باز فعلی: ${summary['currentUnpaidCount']}'),
@@ -248,6 +264,8 @@ class _AccountingPageState extends ConsumerState<AccountingPage> {
           Card(child:Padding(padding:const EdgeInsets.all(8),child:SingleChildScrollView(scrollDirection:Axis.horizontal,child:Text('انتخاب: ${_selected.length}  |  رأس: $_maturity  |  جمع: ${_money(_sum(_picked))} ریال')))),
           if(_selected.isNotEmpty) Row(children:[
             Expanded(child:FilledButton(onPressed:_settle,child:const Text('پرداخت'))),
+            const SizedBox(width:8),
+            Expanded(child:OutlinedButton(onPressed:_units(summary?['receivable']?.toString()) > BigInt.zero ? _offset : null,child:const Text('تهاتر'))),
             const SizedBox(width:8),
             Expanded(child:OutlinedButton(onPressed:()=>setState(_reset),child:const Text('انصراف'))),
           ]),
