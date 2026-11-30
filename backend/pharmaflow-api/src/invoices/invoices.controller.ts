@@ -59,6 +59,11 @@ export class InvoicesController {
     return this.invoices.updatePaymentStatus(id, dto.isPaid);
   }
 
+  @Get('accounting/summary')
+  accountingSummary(@Query('companyId') companyId?: string, @Query('year') year?: string) {
+    return this.invoices.accountingSummary(companyId ?? '', year ?? '');
+  }
+
   @Get('accounting/companies')
   accountingCompanies() {
     return this.invoices.accountingCompanies();
