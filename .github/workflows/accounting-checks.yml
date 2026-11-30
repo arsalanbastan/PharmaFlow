@@ -102,13 +102,13 @@ jobs:
           }
           EOF
       - name: Compile isolated Manager debug APK (not for functional acceptance)
-        run: flutter build apk --debug --dart-define=PHARMAFLOW_API_BASE_URL=https://accounting-ci.invalid/api/v1
+        run: flutter build apk --debug --dart-define=PHARMAFLOW_API_BASE_URL=https://accounting-ci.invalid/api/v1 --dart-define=PHARMAFLOW_DEFAULT_HOST=accounting-ci.invalid --dart-define=PHARMAFLOW_DEFAULT_PROFILE_NAME=CI-Compile-Only
         working-directory: apps/mobile
       - name: Record build checksum
         run: sha256sum apps/mobile/build/app/outputs/flutter-apk/app-debug.apk
       - uses: actions/upload-artifact@v4
         with:
-          name: manager-accounting-compile-only
+          name: manager-accounting-price-compile-only
           path: apps/mobile/build/app/outputs/flutter-apk/app-debug.apk
           if-no-files-found: error
           retention-days: 7
