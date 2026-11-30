@@ -164,6 +164,36 @@ class _AccountingPageState extends ConsumerState<AccountingPage> {
     });
     return rows;
   }
+  String _normalizeCompany(String value) => value.toLowerCase()
+    .replaceAll('ي', 'ی').replaceAll('ك', 'ک').replaceAll('آ', 'ا')
+    .replaceAll(RegExp(r'[\s\u200c\u200d]+'), '');
+
+  Future<void> _pickCompany() async {
+    var query = '';
+    final chosen = await showDialog<String>(context: context, builder: (context) =>
+      StatefulBuilder(builder: (context, update) {
+        final matches = _companies.where((c) =>
+          _normalizeCompany(c.name).contains(_normalizeCompany(query))).toList();
+        return AlertDialog(
+          title: const Text('انتخاب شرکت'),
+          content: SizedBox(width: 440, height: MediaQuery.sizeOf(context).height * .45,
+            child: Column(children: [
+              TextField(autofocus: true, onChanged: (v) => update(() => query = v),
+                decoration: const InputDecoration(hintText: 'جستجوی نام شرکت', prefixIcon: Icon(Icons.search))),
+              Expanded(child: matches.isEmpty ? const Center(child: Text('شرکتی یافت نشد')) :
+                ListView.builder(itemCount: matches.length, itemBuilder: (_, i) =>
+                  ListTile(dense: true, title: Text(matches[i].name),
+                    selected: matches[i].id == _company,
+                    onTap: () => Navigator.pop(context, matches[i].id)))),
+            ])),
+          actions: [TextButton(onPressed: () => Navigator.pop(context), child: const Text('انصراف'))],
+        );
+      }));
+    if (!mounted || chosen == null || chosen == _company) return;
+    setState(() => _company = chosen);
+    await _load();
+  }
+
   Future<void> _openRecovery() async {
     await Navigator.of(context).push(MaterialPageRoute(builder: (_) =>
       FinancialRecoveryPage(repository: _repository)));
@@ -205,20 +235,32 @@ class _AccountingPageState extends ConsumerState<AccountingPage> {
     return AppScaffold(title: 'حسابداری', currentDestination: AppShellDestination.accounting,
       body: Padding(padding: const EdgeInsets.all(8), child: Column(children: [
         Row(children: [
-          Expanded(child: DropdownButton<String>(isExpanded:true,value:_company,
-            hint: const Text('انتخاب شرکت'), items: _companies.map((c)=>DropdownMenuItem(value:c.id,child:Text(c.name,overflow:TextOverflow.ellipsis))).toList(),
-            onChanged:(v){setState(()=>_company=v);_load();})),
+          Expanded(child: InkWell(onTap: _companies.isEmpty ? null : _pickCompany,
+            child: Row(children: [
+              Expanded(child: Text(_companies.where((c) => c.id == _company).firstOrNull?.name ?? 'انتخاب شرکت', maxLines: 1, overflow: TextOverflow.ellipsis)),
+              const Icon(Icons.search, size: 20), const Icon(Icons.arrow_drop_down),
+            ]))),
           const SizedBox(width:8),
           DropdownButton<int>(value:_year,items:List.generate(_currentYear-1299,(i)=>_currentYear-i).map((y)=>DropdownMenuItem(value:y,child:Text('$y'))).toList(),
             onChanged:(v){if(v!=null){setState(()=>_year=v);_load();}}),
           IconButton(onPressed:_loading?null:(_companies.isEmpty?_loadCompanies:_load),icon:const Icon(Icons.refresh)),
         ]),
-        OutlinedButton.icon(onPressed: _openRecovery, icon: const Icon(Icons.restore),
-          label: const Text('عملیات مالی ناتمام / بازیابی')),
+        Row(children: [
+          Expanded(child: TextButton.icon(onPressed: _openRecovery, icon: const Icon(Icons.restore, size: 18),
+            label: const Text('عملیات ناتمام', maxLines: 1, overflow: TextOverflow.ellipsis))),
+          Expanded(child: TextButton.icon(onPressed: _company == null ? null : _openReceivables,
+            icon: const Icon(Icons.receipt_long, size: 18),
+            label: const Text('دفتر مطالبات', maxLines: 1, overflow: TextOverflow.ellipsis))),
+        ]),
         if (_loading) const Expanded(child:Center(child:CircularProgressIndicator()))
         else if (_error != null) Expanded(child:Center(child:Text(_error!)))
         else ...[
-          Card(child: Padding(padding:const EdgeInsets.all(10),child:Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
+          if (summary != null) Card(child: Padding(padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+            child: SizedBox(height: (MediaQuery.textScalerOf(context).scale(16) * 2.8).clamp(48.0, 100.0).toDouble(),
+              child: Scrollbar(child: SingleChildScrollView(child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children:[
+                Text('تعداد فاکتورهای باز فعلی: ${summary['currentUnpaidCount']}', maxLines: 1, overflow: TextOverflow.ellipsis),
+                Text('مانده پرداختنی فعلی: ${_money(_sum(_rows.where(_eligible)))} ریال', maxLines: 1, overflow: TextOverflow.ellipsis),
+
             if (summary != null) ...[
               Text('مانده ابتدای سال: ${money('openingPayable')} ریال'),
               Text('خرید طی سال: ${money('purchases')} ریال'),
@@ -227,7 +269,6 @@ class _AccountingPageState extends ConsumerState<AccountingPage> {
               Text('تهاتر طی سال: ${money('offsetsAllocated')} ریال'),
               Text('مانده محاسباتی پایان دوره: ${money('closingPayable')} ریال'),
               Text('مانده فعلی سنوات قبل: ${money('currentPriorYearPayable')} ریال'),
-              Text('تعداد فاکتورهای باز فعلی: ${summary['currentUnpaidCount']}'),
               Text('آخرین پرداخت تخصیص‌یافته: ${_date(summary['latestPaymentDate']?.toString())}'),
               if (summary['receivable'] != null) ...[
                 Text('مانده مطالبات ثبت‌شده: ${money('receivable')} ریال'),
@@ -238,10 +279,8 @@ class _AccountingPageState extends ConsumerState<AccountingPage> {
               if (summary['unclassifiedInvoiceCount'] != 0) Text('اسناد ناقص: ${summary['unclassifiedInvoiceCount']}'),
               const Text('بازسازی بر اساس تخصیص‌های فعال فعلی؛ نه مانده قطعی دفتر کل.'),
             ],
-          ]))),
-          if (_company != null) OutlinedButton.icon(onPressed: _openReceivables, icon: const Icon(Icons.receipt_long), label: const Text('دفتر مطالبات و دریافت‌ها')),
-          SwitchListTile(dense: true, title: const Text('نمایش فاکتورهای باز سنوات قبل'), value: _includeCarry,
-            onChanged: (v) => setState(() { _includeCarry = v; if (!v) _selected.removeWhere((id) => (_summary?['carryInvoiceIds'] as List? ?? []).contains(id)); })),
+          ]))))),
+
           Row(children:[
             Expanded(child:DropdownButton<String>(value:_status,isExpanded:true,items:const [
               DropdownMenuItem(value:'ALL',child:Text('همه وضعیت‌ها')),
@@ -249,13 +288,15 @@ class _AccountingPageState extends ConsumerState<AccountingPage> {
               DropdownMenuItem(value:'PARTIAL',child:Text('تسویه ناقص')),
               DropdownMenuItem(value:'UNPAID',child:Text('پرداخت نشده')),
             ],onChanged:(v){if(v!=null)setState(()=>_status=v);})),
-            TextButton(onPressed:()=>setState(_reset),child:const Text('پاک کردن فیلترها')),
+            FilterChip(label: const Text('سنوات'), selected: _includeCarry,
+              onSelected: (v) => setState(() { _includeCarry = v; if (!v) _selected.removeWhere((id) => (_summary?['carryInvoiceIds'] as List? ?? []).contains(id)); })),
+            IconButton(tooltip: 'پاک کردن فیلترها', onPressed:()=>setState(_reset),icon:const Icon(Icons.filter_alt_off)),
           ]),
-          Expanded(child:SingleChildScrollView(scrollDirection:Axis.horizontal,child:SizedBox(width:680,child:Column(children:[
+          Expanded(child:SingleChildScrollView(scrollDirection:Axis.horizontal,child:SizedBox(width:560,child:Column(children:[
             Row(children:List.generate(4,(i)=>Expanded(child:Padding(padding:const EdgeInsets.all(3),child:TextField(controller:_filters[i],onChanged:(_)=>setState((){}),
               decoration:InputDecoration(isDense:true,labelText:['تاریخ','شماره','سررسید','مبلغ'][i],border:const OutlineInputBorder())))))),
             Expanded(child:SingleChildScrollView(child:DataTable(
-              showCheckboxColumn:true,sortColumnIndex:_sort,sortAscending:_ascending,
+              horizontalMargin: 8, columnSpacing: 12, dataRowMinHeight: 40, dataRowMaxHeight: 48, headingRowHeight: 42, showCheckboxColumn:true,sortColumnIndex:_sort,sortAscending:_ascending,
               columns:List.generate(4,(i)=>DataColumn(label:Text(['تاریخ فاکتور','شماره فاکتور','موعد پرداخت','مانده (ریال)'][i]),
                 onSort:(index,asc)=>setState((){_sort=index;_ascending=asc;}))),
               rows:visible.map((r)=>DataRow(selected:_selected.contains(r.id),
