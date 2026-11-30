@@ -784,6 +784,7 @@ class _SettlementHistoryState extends ConsumerState<_SettlementHistory> {
   }
   String _status(Map<String,dynamic> row) {
     if (row['deleted'] == true) return 'حذف‌شده';
+    if (row['type'] == 'OFFSET') return 'تهاتر ثبت‌شده';
     return switch ((row['clearingStatus'] ?? row['status'])?.toString().toUpperCase()) {
       'ISSUED' => 'صادرشده؛ وصول تأیید نشده',
       'REGISTERED' => 'ثبت‌شده؛ وصول تأیید نشده',
@@ -851,7 +852,7 @@ class _SettlementHistoryState extends ConsumerState<_SettlementHistory> {
               color: row['active'] == false ? Theme.of(context).colorScheme.errorContainer : null,
               child: Padding(padding: const EdgeInsets.all(10), child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                  Text(switch (row['type']) {'CHEQUE' => 'چک', 'CASH' => 'واریز', _ => 'تخفیف'}, style: const TextStyle(fontWeight: FontWeight.bold)),
+                  Text(switch (row['type']) {'CHEQUE' => 'چک', 'CASH' => 'واریز', 'OFFSET' => 'تهاتر', _ => 'تخفیف'}, style: const TextStyle(fontWeight: FontWeight.bold)),
                   _DetailRow(label: 'مبلغ تخصیص', value: _formatAmount(row['amount']?.toString())),
                   if (row['paymentAmount'] != null) _DetailRow(label: 'مبلغ کل پرداخت', value: _formatAmount(row['paymentAmount'].toString())),
                   _DetailRow(label: 'تاریخ', value: _date(row['date'])),
