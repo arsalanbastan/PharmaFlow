@@ -312,6 +312,13 @@ export class InvoicesService {
           select: this.settlementInvoiceSelect(),
         });
         const invoices = this.validateSettlementInvoices(invoiceIds, rows);
+        if (dto.allocationOrder === 'OLDEST_DUE_FIRST') {
+          invoices.sort((a, b) => {
+            const first = invoiceDueDate(a) ?? '9999-12-31';
+            const second = invoiceDueDate(b) ?? '9999-12-31';
+            return first < second ? -1 : first > second ? 1 : a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
+          });
+        }
         const remainingByInvoice = new Map<string, Prisma.Decimal>();
 
         for (const invoice of invoices) {
