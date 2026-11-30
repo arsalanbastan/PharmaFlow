@@ -255,7 +255,7 @@ class SyncService {
 
     // --- Phase 1A: COMPANY PUSH ---
     _logger.info('COMPANY push start: ready=${companyItems.length}');
-    late final ({int processed, int succeeded, int failed}) companyPhase;
+    late final ({int processed, int succeeded, int failed, int protectedFailed}) companyPhase;
     try {
       companyPhase = await _processPhase(companyItems);
     } on SyncConnectivityFailureException catch (error) {
@@ -358,7 +358,7 @@ class SyncService {
 
     // --- Phase 2A: BANK_ACCOUNT PUSH ---
     _logger.info('BANK_ACCOUNT push start: ready=${bankAccountItems.length}');
-    late final ({int processed, int succeeded, int failed}) bankPhase;
+    late final ({int processed, int succeeded, int failed, int protectedFailed}) bankPhase;
     try {
       bankPhase = await _processPhase(bankAccountItems);
     } on SyncConnectivityFailureException catch (error) {
@@ -459,7 +459,7 @@ class SyncService {
 
     // --- Phase 3A: CHEQUE PUSH ---
     _logger.info('CHEQUE push start: ready=${chequeItems.length}');
-    late final ({int processed, int succeeded, int failed}) chequePhase;
+    late final ({int processed, int succeeded, int failed, int protectedFailed}) chequePhase;
 
     try {
       chequePhase = await _processPhase(chequeItems);
@@ -487,8 +487,7 @@ class SyncService {
 
     if (chequePhase.failed > 0) {
       _logger.warning(
-        'CHEQUE pull/merge and CASH_PAYMENT '
-        '(${cashPaymentItems.length}) skipped because CHEQUE push had '
+        'CHEQUE pull/merge skipped; independent CASH_PAYMENT may continue only for protected payment conflicts. CHEQUE push had '
         '${chequePhase.failed} failure(s).',
       );
     } else {
@@ -561,7 +560,7 @@ class SyncService {
         'ready=${chequeAttachmentItems.length}',
       );
 
-      late final ({int processed, int succeeded, int failed})
+      late final ({int processed, int succeeded, int failed, int protectedFailed})
       chequeAttachmentPhase;
 
       try {
@@ -639,10 +638,13 @@ class SyncService {
         }
       }
 
+    }
+
+    if (chequePhase.failed == chequePhase.protectedFailed) {
       // --- Phase 4A: CASH_PAYMENT PUSH ---
       _logger.info('CASH_PAYMENT push start: ready=${cashPaymentItems.length}');
 
-      late final ({int processed, int succeeded, int failed}) cashPaymentPhase;
+      late final ({int processed, int succeeded, int failed, int protectedFailed}) cashPaymentPhase;
 
       try {
         cashPaymentPhase = await _processPhase(cashPaymentItems);
@@ -740,7 +742,7 @@ class SyncService {
           'ready=${cashPaymentAttachmentItems.length}',
         );
 
-        late final ({int processed, int succeeded, int failed})
+        late final ({int processed, int succeeded, int failed, int protectedFailed})
         cashPaymentAttachmentPhase;
 
         try {
@@ -848,12 +850,13 @@ class SyncService {
     );
   }
 
-  Future<({int processed, int succeeded, int failed})> _processPhase(
+  Future<({int processed, int succeeded, int failed, int protectedFailed})> _processPhase(
     List<SyncQueueItem> items,
   ) async {
     var processed = 0;
     var succeeded = 0;
     var failed = 0;
+    var protectedFailed = 0;
 
     for (final item in items) {
       final queueId = item.id;
@@ -879,6 +882,7 @@ class SyncService {
       } catch (error, stackTrace) {
         final details = _classifyFailure(error);
         failed++;
+        if (_isProtectedPaymentError(error)) protectedFailed++;
 
         await _syncQueueRepository.markFailed(
           queueId,
@@ -904,7 +908,7 @@ class SyncService {
       }
     }
 
-    return (processed: processed, succeeded: succeeded, failed: failed);
+    return (processed: processed, succeeded: succeeded, failed: failed, protectedFailed: protectedFailed);
   }
 
   Future<Cheque?> _requireCheque(SyncQueueItem item, int queueId) async {
@@ -1540,7 +1544,18 @@ class SyncService {
     return _classifyFailure(error);
   }
 
+  bool _isProtectedPaymentError(Object error) =>
+      error is ApiHttpException && error.statusCode == 409 &&
+      (error.body?.contains('ACCOUNTING_PAYMENT_PROTECTED') ?? false);
+
   SyncFailureDetails _classifyFailure(Object error) {
+    if (_isProtectedPaymentError(error)) {
+      return SyncFailureDetails(
+        type: SyncFailureType.httpApi,
+        userSafeMessage: 'این پرداخت به فاکتور تخصیص یافته است؛ تغییر مالی یا حذف مستقیم مجاز نیست. اطلاعات محلی را با حسابداری تطبیق دهید.',
+        technicalMessage: 'ACCOUNTING_PAYMENT_PROTECTED',
+      );
+    }
     if (error is ChequeAttachmentPullBlockedByLocalChangesException ||
         error is ChequeAttachmentMergeConflictException) {
       return SyncFailureDetails(
