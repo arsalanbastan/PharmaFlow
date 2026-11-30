@@ -69,6 +69,17 @@ export class InvoicesController {
     return this.invoices.closedChequeCommitments();
   }
 
+  @Get('accounting/companies/:companyId/receivables')
+  listReceivables(@Param('companyId') companyId: string) {
+    return this.invoices.listReceivableEntries(companyId);
+  }
+
+  @Post('accounting/companies/:companyId/receivables')
+  createReceivable(@Param('companyId') companyId: string,
+    @Body() body: { id: string; kind: string; amount: string; effectiveDate: string; reference: string; description: string }) {
+    return this.invoices.createReceivableEntry(companyId, body);
+  }
+
   @Get('accounting/companies')
   accountingCompanies() {
     return this.invoices.accountingCompanies();
