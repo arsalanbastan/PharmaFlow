@@ -1,6 +1,8 @@
 import { Prisma } from '@prisma/client';
+import { createHash } from 'node:crypto';
 import {
   BadRequestException,
+  ConflictException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
@@ -142,7 +144,38 @@ export class SalesInvoicesService {
     return this.serializeInvoice(invoice);
   }
 
-  async create(dto: CreateSalesInvoiceDto) {
+  async createCompanySale(dto: CreateSalesInvoiceDto) {
+    if (!dto.buyerCompanyId || !dto.accountingRequestId ||
+        !UUID_PATTERN.test(dto.buyerCompanyId) || !UUID_PATTERN.test(dto.accountingRequestId) ||
+        !['CASH','CREDIT'].includes(dto.settlementMode ?? '')) {
+      throw new BadRequestException('Company, settlement mode and unique request ID are required.');
+    }
+    if (dto.posPayment != null) throw new BadRequestException('Company sales currently require manual confirmation of cash or credit.');
+    const canonical = (value: any): any => Array.isArray(value) ? value.map(canonical) :
+      value != null && typeof value === 'object' ? Object.fromEntries(Object.keys(value).sort()
+        .filter(key => value[key] !== undefined).map(key => [key, canonical(value[key])])) : value;
+    const hash = createHash('sha256').update(JSON.stringify(canonical(dto))).digest('hex');
+    const replay = async () => {
+      const row = await this.prisma.salesInvoice.findUnique({where:{id:dto.accountingRequestId!},include:{items:{orderBy:{createdAt:'asc'}}}});
+      if (row && row.accountingRequestHash !== hash) throw new ConflictException('Sales request ID already used with different data.');
+      return row ? this.serializeInvoice(row) : null;
+    };
+    const previous = await replay();
+    if (previous) return previous;
+    try {
+      return await this.create(dto, hash);
+    } catch (error) {
+      const committed = await replay();
+      if (committed) return committed;
+      throw error;
+    }
+  }
+
+  async create(dto: CreateSalesInvoiceDto, accountingRequestHash?: string) {
+    const companySale = accountingRequestHash != null;
+    if (!companySale && (dto.buyerCompanyId != null || dto.settlementMode != null || dto.accountingRequestId != null)) {
+      throw new BadRequestException('Company sales require the Manager endpoint.');
+    }
     const buyerName = dto.buyerName?.trim() ?? '';
 
     const catalogIds = dto.items.map((item) => item.catalogItemId);
@@ -264,12 +297,20 @@ export class SalesInvoicesService {
     }
 
     return this.prisma.$transaction(async (tx) => {
+      const company = companySale ? await tx.company.findFirst({where:{id:dto.buyerCompanyId!,deletedAt:null,archivedAt:null}}) : null;
+      if (companySale && !company) throw new NotFoundException('Company not found.');
+      const issueDate = new Date(dto.issueDate);
+      const effectiveIso = new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Tehran',year:'numeric',month:'2-digit',day:'2-digit'}).format(issueDate);
+      const today = new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Tehran',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
+      if (companySale && effectiveIso !== today) throw new BadRequestException('Company sale date must be today.');
+      if (companySale && (payableAmount.lte(0) || payableAmount.decimalPlaces() > 4)) throw new BadRequestException('Company sale requires a positive exact payable amount.');
       const created = await tx.salesInvoice.create({
         data: {
-          issueDate: new Date(dto.issueDate),
+          issueDate,
           invoiceType,
           serviceTariff,
-          buyerName,
+          buyerName: company?.name ?? buyerName,
+          ...(companySale ? {id:dto.accountingRequestId!,buyerCompanyId:company!.id,settlementMode:dto.settlementMode!,accountingRequestHash} : {}),
           buyerNationalId: this.optional(dto.buyerNationalId),
           buyerPhone: this.optional(dto.buyerPhone),
           buyerAddress: this.optional(dto.buyerAddress),
@@ -309,6 +350,14 @@ export class SalesInvoicesService {
         data: { invoiceNumber },
         include: { items: { orderBy: { createdAt: 'asc' } } },
       });
+      if (company && dto.settlementMode === 'CREDIT') {
+        const entry = await tx.companyReceivableEntry.create({data:{
+          id: updated.id,companyId:company.id,kind:'RECEIVABLE',amount:payableAmount,
+          effectiveDate:new Date(effectiveIso+'T00:00:00Z'),reference:invoiceNumber,
+          description:'مطالبه ناشی از فروش نسیه فارمافلو',
+        }});
+        await this.auditLog.record({action:'CREATE_COMPANY_RECEIVABLE_ENTRY',entityType:'COMPANY_RECEIVABLE_ENTRY',entityId:entry.id,after:entry},tx);
+      }
       await this.auditLog.record(
         {
           action: 'CREATE_SALES_INVOICE',
@@ -316,7 +365,8 @@ export class SalesInvoicesService {
           entityId: updated.id,
           after: {
             invoiceNumber,
-            buyerName,
+            buyerName: company?.name ?? buyerName,
+            ...(companySale ? {buyerCompanyId:company!.id,settlementMode:dto.settlementMode} : {}),
             payableAmount: payableAmount.toString(),
             itemCount: items.length,
             ...(posPayment == null
