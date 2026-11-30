@@ -3,7 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shamsi_date/shamsi_date.dart';
 
 import '../../../../shared/app_shell/app_scaffold.dart';
-import '../../../../shared/widgets/date_picker/pharmaflow_date_picker.dart';
+import '../../../../shared/widgets/date_picker/financial_date_picker.dart';
 import '../../../../shared/app_shell/app_bottom_navigation.dart';
 import '../../../settings/presentation/providers/communication_settings_provider.dart';
 import '../../data/manager_invoices_repository.dart';
@@ -254,10 +254,7 @@ class _AccountingPageState extends ConsumerState<AccountingPage> {
         initial = Jalali(int.parse(parts[0]), int.parse(parts[1]), int.parse(parts[2]));
       } catch (_) {}
     }
-    final chosen = await PharmaFlowDatePicker.show(
-      context: context, initialDate: initial,
-      firstDate: Jalali(1300, 1, 1), lastDate: Jalali(_currentYear + 20, 12, 29),
-    );
+    final chosen = await pickFinancialDate(context, initial);
     if (!mounted || chosen == null) return;
     setState(() {
       _filters[index].text = '${chosen.year}/${chosen.month.toString().padLeft(2, '0')}/${chosen.day.toString().padLeft(2, '0')}';
