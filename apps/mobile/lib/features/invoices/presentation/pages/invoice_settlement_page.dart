@@ -9,6 +9,7 @@ import '../../../cheques/presentation/utils/cheque_input_formatters.dart';
 import '../../data/manager_invoices_repository.dart';
 import '../../domain/manager_invoice_settlement.dart';
 import '../../domain/settlement_period_capacity.dart';
+import '../../domain/settlement_split.dart';
 import '../../../cheques/presentation/providers/active_cheques_provider.dart';
 import '../../../dashboard/presentation/providers/dashboard_provider.dart';
 import '../../../settings/presentation/providers/app_preferences_provider.dart';
@@ -383,25 +384,28 @@ class _InvoiceSettlementPageState extends ConsumerState<InvoiceSettlementPage> {
       final p = settlementPeriodCapacity(existing: existing, planned: [PlannedChequeCommitment(d.toDateTime(),0)], limit: settings.thresholds.red).first;
       return BigInt.from(max(0,p.remaining))*BigInt.from(10000);
     }
-    final targetDate = target.toDateTime();
-    Jalali? first, second;
-    BigInt? firstAmount, bestScore;
-    for (var i=0;i<ordered.length;i++) {
-      for (var j=i+1;j<ordered.length;j++) {
-        final d1=ordered[i], d2=ordered[j];
-        final delta1=d1.toDateTime().difference(targetDate).inDays;
-        final delta2=d2.toDateTime().difference(targetDate).inDays;
-        final lower = maxBigInt(BigInt.from(10000),current-capacity(d2));
-        final upper = minBigInt(current-BigInt.from(10000),capacity(d1));
-        if (lower > upper) continue;
-        final ideal = current*BigInt.from(delta2) ~/ BigInt.from(delta2-delta1);
-        final amount = minBigInt(upper,maxBigInt(lower,ideal));
-        final score = (amount*BigInt.from(delta1)+(current-amount)*BigInt.from(delta2)).abs();
-        if (bestScore == null || score < bestScore) {
-          bestScore=score; first=d1; second=d2; firstAmount=amount;
-        }
-      }
+    int day(Jalali d) {
+      final civil=d.toDateTime();
+      return DateTime.utc(civil.year,civil.month,civil.day).millisecondsSinceEpoch ~/ 86400000;
     }
+    final unit=BigInt.from(10000);
+    if(current % unit != BigInt.zero || _extraCheques.any((c)=>c.due==null || (_units(c.amount.text)??BigInt.zero)%unit!=BigInt.zero)) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('برای تقسیم خودکار، مبالغ چک‌ها باید ریال کامل و تاریخ‌ها مشخص باشند.')));
+      return;
+    }
+    var total=current ~/ unit;
+    var fixedMoment=BigInt.zero;
+    for(final c in _extraCheques) {
+      final amount=(_units(c.amount.text)??BigInt.zero) ~/ unit;
+      total+=amount;
+      fixedMoment+=amount*BigInt.from(day(c.due!));
+    }
+    final proposal=suggestChequeSplit(amount:current~/unit,
+      targetMoment:total*BigInt.from(day(target))-fixedMoment,
+      candidates:ordered.map((d)=>(day:day(d),capacity:capacity(d)~/unit)).toList());
+    final first=proposal==null?null:ordered.firstWhere((d)=>day(d)==proposal.firstDay);
+    final second=proposal==null?null:ordered.firstWhere((d)=>day(d)==proposal.secondDay);
+    final firstAmount=proposal==null?null:proposal.firstAmount*unit;
     if (first == null || second == null || firstAmount == null) {
       ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('در دوره‌های نزدیک ظرفیت کافی برای تقسیم خودکار پیدا نشد؛ مبلغ و تاریخ را دستی تنظیم کنید.')));
       final c = _ExtraCheque()..bankId = _chequeBankAccountId;
