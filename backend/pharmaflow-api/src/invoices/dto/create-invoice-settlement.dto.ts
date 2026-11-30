@@ -83,6 +83,14 @@ export class CreateInvoiceSettlementDto {
   cheque?: InvoiceSettlementChequeDto;
 
   @IsOptional()
+  @IsArray()
+  @ArrayMinSize(1)
+  @ArrayMaxSize(100)
+  @ValidateNested({ each: true })
+  @Type(() => InvoiceSettlementChequeDto)
+  cheques?: InvoiceSettlementChequeDto[];
+
+  @IsOptional()
   @ValidateNested()
   @Type(() => InvoiceSettlementCashDto)
   cash?: InvoiceSettlementCashDto;
