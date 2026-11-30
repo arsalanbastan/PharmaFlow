@@ -54,6 +54,9 @@ class _InvoiceSettlementPageState extends ConsumerState<InvoiceSettlementPage> {
   Jalali _chequeDate = Jalali.now();
   Jalali? _chequeDueDate;
   int _graceDays = 0;
+  String _allocationOrder = 'OLDEST_DUE_FIRST';
+  final _manual = <String, String>{};
+  final _percentController = TextEditingController();
   final _extraCheques = <_ExtraCheque>[];
 
   BigInt? _units(String value) {
@@ -66,6 +69,53 @@ class _InvoiceSettlementPageState extends ConsumerState<InvoiceSettlementPage> {
   Jalali? _initialMaturity(InvoiceSettlementPreparation data) {
     final date = DateTime.tryParse(data.weightedDueDate ?? '');
     return date == null ? null : Jalali.fromDateTime(date);
+  }
+
+  Map<String, BigInt>? _allocationPlan(InvoiceSettlementPreparation data, BigInt total) {
+    final rows = [...data.invoices]..sort((a,b) {
+      final order = (a.dueDate ?? '9999-12-31').compareTo(b.dueDate ?? '9999-12-31');
+      return order != 0 ? order : a.id.compareTo(b.id);
+    });
+    final balances = <String, BigInt>{};
+    for (final row in rows) {
+      final value = _units(row.remainingAmount);
+      if (value == null) return null;
+      balances[row.id] = value;
+    }
+    final capacity = balances.values.fold(BigInt.zero, (a,b) => a+b);
+    if (total < BigInt.zero || total > capacity) return null;
+    final result = <String, BigInt>{};
+    if (_allocationOrder == 'MANUAL') {
+      for (final row in rows) {
+        final value = _units(_manual[row.id] ?? '0');
+        if (value == null || value > balances[row.id]!) return null;
+        result[row.id] = value;
+      }
+      return result.values.fold(BigInt.zero, (a,b) => a+b) == total ? result : null;
+    }
+    if (_allocationOrder == 'PROPORTIONAL' && capacity > BigInt.zero) {
+      final ids = balances.keys.toList();
+      for (final id in ids) { result[id] = total * balances[id]! ~/ capacity; }
+      ids.sort((a,b) {
+        final cmp = (total * balances[b]! % capacity).compareTo(total * balances[a]! % capacity);
+        return cmp != 0 ? cmp : a.compareTo(b);
+      });
+      var left = total - result.values.fold(BigInt.zero, (a,b) => a+b);
+      for (final id in ids) {
+        if (left == BigInt.zero) break;
+        result[id] = result[id]! + BigInt.one;
+        left -= BigInt.one;
+      }
+      return result;
+    }
+    var left = total;
+    for (final row in rows) {
+      final balance = balances[row.id]!;
+      final value = balance < left ? balance : left;
+      result[row.id] = value;
+      left -= value;
+    }
+    return result;
   }
 
   Jalali? _computedMaturity(InvoiceSettlementPreparation data) {
@@ -81,16 +131,20 @@ class _InvoiceSettlementPageState extends ConsumerState<InvoiceSettlementPage> {
         cheque <= BigInt.zero || cash + cheque + discount > total) return null;
     // Match server allocation: cash and cheque settle the oldest maturities first;
     // discounts consume the remaining selected balance, without a cash time value.
+    final plan = _allocationPlan(data, cash + cheque + discount);
+    if (plan == null) return null;
     var payable = cash + cheque;
     var moment = BigInt.zero;
     final invoices = [...data.invoices]..sort((a, b) {
+      if (_allocationOrder != 'OLDEST_DUE_FIRST') return data.invoices.indexOf(a).compareTo(data.invoices.indexOf(b));
       final order = (a.dueDate ?? '9999-12-31').compareTo(b.dueDate ?? '9999-12-31');
       return order != 0 ? order : a.id.compareTo(b.id);
     });
     for (final invoice in invoices) {
       if (payable == BigInt.zero) break;
       final date = DateTime.tryParse(invoice.dueDate ?? '');
-      final amount = _units(invoice.remainingAmount);
+      final amount = plan[invoice.id];
+      if (amount == BigInt.zero) continue;
       if (date == null || amount == null) return null;
       final allocated = amount < payable ? amount : payable;
       final days = DateTime.utc(date.year, date.month, date.day).millisecondsSinceEpoch ~/ 86400000;
@@ -147,6 +201,7 @@ class _InvoiceSettlementPageState extends ConsumerState<InvoiceSettlementPage> {
     _cashAmountController.dispose();
     _trackingNumberController.dispose();
     _discountController.dispose();
+    _percentController.dispose();
     _discountDescriptionController.dispose();
     _notesController.dispose();
     super.dispose();
@@ -225,11 +280,17 @@ class _InvoiceSettlementPageState extends ConsumerState<InvoiceSettlementPage> {
       return;
     }
 
+    final enteredUnits = _units(_enteredTotal.toStringAsFixed(4));
+    if (enteredUnits == null || _allocationPlan(data, enteredUnits) == null) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('جمع تخصیص فاکتورها یا مبالغ واردشده معتبر نیست.')));
+      return;
+    }
     setState(() => _saving = true);
     try {
       await widget.repository.createSettlement(<String, dynamic>{
         'invoiceIds': widget.invoiceIds,
-        'allocationOrder': 'OLDEST_DUE_FIRST',
+        'allocationOrder': _allocationOrder,
+        if (_allocationOrder == 'MANUAL') 'manualAllocations': [for (final row in data.invoices) {'invoiceId': row.id, 'amount': double.tryParse((_manual[row.id] ?? '0').replaceAll(',', '')) ?? 0}],
         if (_useCheque)
           'cheques': <Map<String, dynamic>>[<String, dynamic>{
             'amount': _amount(_chequeAmountController),
@@ -428,6 +489,20 @@ class _InvoiceSettlementPageState extends ConsumerState<InvoiceSettlementPage> {
               padding: const EdgeInsets.all(12),
               child: Column(
                 children: [
+                  Row(children: [
+                    Expanded(child: TextField(controller: _percentController,
+                      keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                      decoration: const InputDecoration(labelText: 'درصد تخفیف از کل مانده', suffixText: '%'))),
+                    TextButton(onPressed: _saving ? null : () {
+                      final rate = double.tryParse(_percentController.text);
+                      if (rate == null || !rate.isFinite || rate < 0 || rate > 100) {
+                        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('درصد تخفیف باید بین صفر و صد باشد.')));
+                        return;
+                      }
+                      _discountController.text = (remaining * rate / 100).round().toString();
+                    }, child: const Text('محاسبه')),
+                  ]),
+                  const SizedBox(height: 10),
                   _amountField(
                     controller: _discountController,
                     label: 'تخفیف نقدی شرکت (ریال)',
@@ -446,6 +521,7 @@ class _InvoiceSettlementPageState extends ConsumerState<InvoiceSettlementPage> {
               ),
             ),
           ),
+          _allocationCard(data),
           const SizedBox(height: 8),
           TextFormField(
             controller: _notesController,
@@ -498,6 +574,37 @@ class _InvoiceSettlementPageState extends ConsumerState<InvoiceSettlementPage> {
         ],
       ),
     );
+  }
+
+  Widget _allocationCard(InvoiceSettlementPreparation data) {
+    final units = _units(_enteredTotal.toStringAsFixed(4));
+    final plan = units == null ? null : _allocationPlan(data, units);
+    return Card(child: Padding(padding: const EdgeInsets.all(12), child: Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        const Text('نحوه تخصیص پرداخت', style: TextStyle(fontWeight: FontWeight.bold)),
+        DropdownButton<String>(value: _allocationOrder, isExpanded: true,
+          items: const [
+            DropdownMenuItem(value: 'OLDEST_DUE_FIRST', child: Text('قدیمی‌ترین سررسید')),
+            DropdownMenuItem(value: 'PROPORTIONAL', child: Text('نسبتی')),
+            DropdownMenuItem(value: 'MANUAL', child: Text('دستی')),
+          ], onChanged: _saving ? null : (v) { if (v != null) setState(() => _allocationOrder = v); }),
+        for (final row in data.invoices) ...[
+          const Divider(),
+          Text('فاکتور ${row.invoiceNumber ?? row.id}'),
+          if (_allocationOrder == 'MANUAL')
+            TextFormField(key: ValueKey('manual-${row.id}'), initialValue: _manual[row.id] ?? '',
+              keyboardType: TextInputType.number,
+              inputFormatters: const [ChequeAmountFormatter()],
+              decoration: const InputDecoration(labelText: 'مبلغ تخصیص (ریال)'),
+              onChanged: (v) => setState(() => _manual[row.id] = v.isEmpty ? '0' : v)),
+          if (plan != null) ...[
+            Text('تخصیص: ${_formatMoney((plan[row.id] ?? BigInt.zero).toDouble()/10000)} ریال'),
+            Text('مانده پس از ثبت: ${_formatMoney(((_units(row.remainingAmount) ?? BigInt.zero) - (plan[row.id] ?? BigInt.zero)).toDouble()/10000)} ریال'),
+          ],
+        ],
+        if (plan == null) const Text('جمع تخصیص باید برابر مجموع پرداخت و تخفیف باشد.'),
+      ],
+    )));
   }
 
   Widget _capacityCard(InvoiceSettlementPreparation data) {
