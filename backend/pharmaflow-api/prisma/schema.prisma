@@ -851,6 +851,7 @@ model CompanyOpeningAdjustment {
 model ConnectConversation {
   id String @id @default(uuid()) @db.Uuid
   kind String
+  revision Int @default(0)
   title String?
   systemKey String? @unique
   directKey String? @unique
