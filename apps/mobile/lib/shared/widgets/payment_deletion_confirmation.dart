@@ -6,7 +6,8 @@ Future<bool> confirmPaymentDeletion(BuildContext context, ApiClient api, {
   required String endpoint, required String uuid, required String title,
 }) async {
   final raw=await api.get('$endpoint/$uuid/deletion-impact');
-  if(raw is! Map || raw['confirmationToken'] is! String || raw['allocations'] is! List) {
+  if(raw is Map && raw['paymentId']==uuid && raw['deleted']==true) return true;
+  if(raw is! Map || raw['paymentId']!=uuid || raw['confirmationToken'] is! String || raw['allocations'] is! List) {
     throw StateError('Invalid deletion preview.');
   }
   final allocations=raw['allocations'] as List;
