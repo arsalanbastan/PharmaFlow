@@ -1,5 +1,9 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math';
+import 'package:firebase_core/firebase_core.dart';
+import 'package:firebase_messaging/firebase_messaging.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:http/http.dart' as http;
 import 'package:connect_ui/connect_status.dart';
 
@@ -202,6 +206,7 @@ class _StaffAuthGateState extends State<StaffAuthGate> {
     }
 
     return StaffHomePage(
+      key: ValueKey(session.user.userId),
       user: session.user,
       onLogout: _logout,
       onUserUpdated: _onUserUpdated,
@@ -242,6 +247,82 @@ class _StaffHomePageState extends State<StaffHomePage> {
     return jsonDecode(utf8.decode(res.bodyBytes));
   }
 
+  StreamSubscription<String>? _pushTokens;
+  StreamSubscription<RemoteMessage>? _pushOpened;
+  StreamSubscription<RemoteMessage>? _pushForeground;
+  String? _installationId;
+  bool _pushReady = false;
+  Future<void> _pushQueue = Future<void>.value();
+
+  Future<void> _registerPushToken(String token) {
+    final work = _pushQueue.then((_) async {
+      if (!mounted || _loggingOut || !_pushReady || token.trim().isEmpty || _installationId == null) return;
+      await _connectStatus('POST','/push/devices/register',body:{
+        'token':token,'installationId':_installationId,'platform':'android',
+        'appPackage':'com.example.pharmaflow.staff',
+      });
+    });
+    _pushQueue = work.catchError((Object _) {});
+    return _pushQueue;
+  }
+
+  void _openChatNotification(RemoteMessage message) {
+    if (!mounted || _loggingOut || message.data['type']!='CONNECT_MESSAGE') return;
+    _selectPage(4);
+  }
+
+  Future<void> _startPush() async {
+    if(kIsWeb || defaultTargetPlatform!=TargetPlatform.android) return;
+    try {
+      if(Firebase.apps.isEmpty) await Firebase.initializeApp();
+      if(!mounted || _loggingOut) return;
+      final prefs=await SharedPreferences.getInstance();
+      var id=prefs.getString('staff_push_installation_id');
+      if(id==null || id.length<8) {
+        final random=Random.secure();
+        id=List.generate(24,(_)=>random.nextInt(256).toRadixString(16).padLeft(2,'0')).join();
+        await prefs.setString('staff_push_installation_id',id);
+      }
+      if(!mounted || _loggingOut) return;
+      _installationId=id;
+      final messaging=FirebaseMessaging.instance;
+      final permission=await messaging.requestPermission(alert:true,badge:true,sound:true);
+      if(!mounted || _loggingOut) return;
+      if(permission.authorizationStatus!=AuthorizationStatus.authorized && permission.authorizationStatus!=AuthorizationStatus.provisional) return;
+      _pushReady=true;
+      _pushTokens=messaging.onTokenRefresh.listen((token)=>unawaited(_registerPushToken(token)));
+      _pushOpened=FirebaseMessaging.onMessageOpenedApp.listen(_openChatNotification);
+      _pushForeground=FirebaseMessaging.onMessage.listen((message){
+        if(!mounted || _loggingOut || message.data['type']!='CONNECT_MESSAGE' || _selectedIndex==4) return;
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:const Text('پیام جدید در گفتگوها'),action:SnackBarAction(label:'گفتگوها',onPressed:()=>_openChatNotification(message))));
+      });
+      final token=await messaging.getToken();
+      if(token!=null) await _registerPushToken(token);
+      final initial=await messaging.getInitialMessage();
+      if(initial!=null) _openChatNotification(initial);
+    } catch (_) {
+      // Chat and the rest of Staff remain usable without Firebase credentials.
+    }
+  }
+
+  Future<void> _stopPush() async {
+    _pushReady=false;
+    await _pushTokens?.cancel();
+    await _pushOpened?.cancel();
+    await _pushForeground?.cancel();
+    await _pushQueue;
+    if(_installationId!=null) {
+      try {
+        await _connectStatus('POST','/push/devices/unregister',body:{
+          'installationId':_installationId,'appPackage':'com.example.pharmaflow.staff',
+        });
+      } catch (_) {}
+    }
+    if(!kIsWeb && defaultTargetPlatform==TargetPlatform.android && Firebase.apps.isNotEmpty) {
+      try { await FirebaseMessaging.instance.deleteToken(); } catch (_) {}
+    }
+  }
+
   bool _checking = false;
   bool _downloading = false;
   bool _loggingOut = false;
@@ -252,6 +333,7 @@ class _StaffHomePageState extends State<StaffHomePage> {
   void initState() {
     super.initState();
 
+    WidgetsBinding.instance.addPostFrameCallback((_) { if(mounted) unawaited(_startPush()); });
     if (_updateRunner.isSupported) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         unawaited(_checkForUpdate(silent: true));
@@ -261,6 +343,10 @@ class _StaffHomePageState extends State<StaffHomePage> {
 
   @override
   void dispose() {
+    _pushReady=false;
+    unawaited(_pushTokens?.cancel());
+    unawaited(_pushOpened?.cancel());
+    unawaited(_pushForeground?.cancel());
     _connectClient.close();
     _updateRunner.close();
     super.dispose();
@@ -323,6 +409,7 @@ class _StaffHomePageState extends State<StaffHomePage> {
     });
 
     try {
+      await _stopPush();
       await widget.onLogout();
     } finally {
       if (mounted) {
