@@ -15,6 +15,8 @@ export class ConnectController {
   constructor(private readonly service: ConnectService) {}
   @Header('Cache-Control', 'no-store') @Get('users') directory(@CurrentUser() actor: AuthPrincipal) { return this.service.directory(actor); }
   @Header('Cache-Control', 'no-store') @Get('conversations') list(@CurrentUser() actor: AuthPrincipal) { return this.service.list(actor); }
+  @Header('Cache-Control', 'no-store') @Post('heartbeat')
+  heartbeat(@CurrentUser() actor: AuthPrincipal) { return this.service.heartbeat(actor); }
   @Header('Cache-Control', 'no-store') @Get('unread-count')
   unread(@CurrentUser() actor:AuthPrincipal) { return this.service.unreadCount(actor); }
   @Header('Cache-Control', 'no-store') @Post('conversations/:id/read')
