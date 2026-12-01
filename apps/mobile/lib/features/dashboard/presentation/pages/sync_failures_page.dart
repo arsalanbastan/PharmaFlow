@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../providers/sync_failures_provider.dart';
+import '../../../settings/presentation/providers/communication_settings_provider.dart';
+import '../../../../shared/widgets/payment_deletion_confirmation.dart';
 
 class SyncFailuresPage extends ConsumerStatefulWidget {
   const SyncFailuresPage({super.key});
@@ -25,6 +27,14 @@ class _SyncFailuresPageState extends ConsumerState<SyncFailuresPage> {
     });
 
     try {
+      final type=item.entityType.toUpperCase();
+      final uuid=item.serverUuid;
+      if(item.operation.toUpperCase()=='DELETE' && uuid!=null && uuid.isNotEmpty &&
+          (type=='CHEQUE'||type=='CASH_PAYMENT')) {
+        final confirmed=await confirmPaymentDeletion(context,ref.read(apiClientProvider),
+          endpoint:type=='CHEQUE'?'/cheques':'/cash-payments',uuid:uuid,title:item.entityTitle);
+        if(!confirmed || !mounted)return;
+      }
       await ref.read(syncFailureActionsProvider).retry(item.queueId);
       if (!mounted) {
         return;
