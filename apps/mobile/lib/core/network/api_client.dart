@@ -224,7 +224,7 @@ class ApiClient {
           .delete(uri, headers: requestHeaders)
           .timeout(_timeout);
 
-      if (response.body.isEmpty) {
+      if (response.body.isEmpty && response.statusCode >= 200 && response.statusCode < 300) {
         return null;
       }
 
