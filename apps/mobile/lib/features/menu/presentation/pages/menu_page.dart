@@ -76,6 +76,11 @@ class MenuPage extends StatelessWidget {
               onTap: () => _open(context, const SalesInvoicesPage()),
             ),
             ListTile(
+              leading: const Icon(Icons.bar_chart_outlined),
+              title: const Text('گزارش‌ها', textAlign: TextAlign.right),
+              onTap: () => context.go('/reports'),
+            ),
+            ListTile(
               leading: const Icon(Icons.settings_outlined),
               title: const Text('تنظیمات', textAlign: TextAlign.right),
               onTap: () => _open(context, const SettingsPage()),
