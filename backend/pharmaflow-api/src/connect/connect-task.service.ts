@@ -3,6 +3,7 @@ import { Prisma } from '@prisma/client';
 import { createHash } from 'node:crypto';
 import { PrismaService } from '../database/prisma/prisma.service';
 import type { AuthPrincipal } from '../auth/auth.types';
+import { enqueueTaskEvent } from './connect-task-notifications';
 import { CreateConnectTaskDto } from './connect-task.dto';
 
 type Task = Prisma.ConnectTaskGetPayload<{include:{assignments:true}}>;
@@ -70,6 +71,7 @@ export class ConnectTaskService {
         requiresApproval:dto.requiresApproval,reminderMinutes:dto.reminderMinutes??null,requestHash,
         assignments:{create:users.map(u=>({userId:u.id,displayName:u.displayName}))}
       },include:{assignments:true}});
+      await enqueueTaskEvent(tx,created.id,'CONNECT_TASK_CREATED');
       return this.view(created,actor);
     });
   }
@@ -88,7 +90,9 @@ export class ConnectTaskService {
       if(mine.completedAt) return this.view(t,actor);
       if(this.finished(t)) throw new ConflictException('Task already completed');
       await tx.connectTaskAssignment.update({where:{taskId_userId:{taskId:id,userId:actor.userId}},data:{completedAt:new Date(),completionNote:note?.trim()||null}});
-      return this.view(await tx.connectTask.findUniqueOrThrow({where:{id},include:{assignments:true}}),actor);
+      const updated=await tx.connectTask.findUniqueOrThrow({where:{id},include:{assignments:true}});
+      if(this.finished(updated)) await enqueueTaskEvent(tx,id,'CONNECT_TASK_COMPLETED');
+      return this.view(updated,actor);
     });
   }
   async approve(actor:AuthPrincipal,id:string) {
@@ -97,7 +101,9 @@ export class ConnectTaskService {
       const t=await this.locked(tx,id);
       if(t.canceledAt || !t.requiresApproval || !this.finished(t)) throw new ConflictException('Task not awaiting approval');
       if(t.approvedAt) return this.view(t,actor);
-      return this.view(await tx.connectTask.update({where:{id},data:{approvedAt:new Date(),approvedById:actor.userId},include:{assignments:true}}),actor);
+      const updated=await tx.connectTask.update({where:{id},data:{approvedAt:new Date(),approvedById:actor.userId},include:{assignments:true}});
+      await enqueueTaskEvent(tx,id,'CONNECT_TASK_APPROVED');
+      return this.view(updated,actor);
     });
   }
   async cancel(actor:AuthPrincipal,id:string) {
