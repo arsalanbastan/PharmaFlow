@@ -17,6 +17,7 @@ import 'features/sales_invoices/staff_sales_page.dart';
 import 'features/settings/staff_settings_page.dart';
 import 'features/price_increases/staff_price_increases_page.dart';
 import 'core/auth/staff_login_page.dart';
+import 'features/connect/staff_connect_page.dart';
 
 void main() {
   runApp(const PharmaFlowStaffApp());
@@ -456,6 +457,7 @@ class _StaffHomePageState extends State<StaffHomePage> {
       StaffOrderFormPage(embedded: true, onOrderCreated: _onOrderCreated),
       StaffSalesPage(key: _salesPageKey, onReturnHome: () => _selectPage(0)),
       StaffPriceIncreasesPage(canConfirm: widget.user.isStaff),
+      _selectedIndex == 4 ? StaffConnectPage(key: ValueKey(widget.user.userId), user: widget.user) : const SizedBox.shrink(),
     ];
 
     return Directionality(
@@ -469,7 +471,7 @@ class _StaffHomePageState extends State<StaffHomePage> {
               : AppBar(
                   centerTitle: true,
                   title: Text(
-                    _selectedIndex == 1 ? 'ثبت درخواست جدید' : 'افزایش قیمت‌ها',
+                    _selectedIndex == 1 ? 'ثبت درخواست جدید' : _selectedIndex == 4 ? 'گفتگوها' : 'افزایش قیمت‌ها',
                   ),
                 ),
           body: IndexedStack(index: _selectedIndex, children: pages),
@@ -553,6 +555,7 @@ class _StaffBottomMenu extends StatelessWidget {
               selected: selectedIndex == 3,
               onTap: () => onSelect(3),
             ),
+            _StaffMenuButton(icon: Icons.chat_bubble_outline, selectedIcon: Icons.chat_bubble, label: 'گفتگوها', selected: selectedIndex == 4, onTap: () => onSelect(4)),
           ],
         ),
       ),
