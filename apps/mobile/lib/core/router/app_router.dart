@@ -1,3 +1,4 @@
+import '../../features/connect/connect_page.dart';
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 
@@ -26,6 +27,7 @@ class AppRouter {
     initialLocation: '/',
 
     routes: [
+      GoRoute(path: '/connect', builder: (context, state) => const ConnectPage()),
       GoRoute(
         path: '/price-increases',
         builder: (context, state) => const ManagerPriceIncreasesPage(),
