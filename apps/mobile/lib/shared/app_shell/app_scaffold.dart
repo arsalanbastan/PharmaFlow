@@ -1,9 +1,12 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:connect_ui/connect_status.dart';
+import '../../features/settings/presentation/providers/communication_settings_provider.dart';
 import 'package:go_router/go_router.dart';
 
 import 'app_bottom_navigation.dart';
 
-class AppScaffold extends StatelessWidget {
+class AppScaffold extends ConsumerWidget {
   const AppScaffold({
     required this.title,
     required this.currentDestination,
@@ -16,7 +19,7 @@ class AppScaffold extends StatelessWidget {
   final Widget body;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     return Directionality(
       textDirection: TextDirection.rtl,
       child: Scaffold(
@@ -24,7 +27,13 @@ class AppScaffold extends StatelessWidget {
 
         body: SafeArea(child: body),
 
-        bottomNavigationBar: AppBottomNavigation(
+        bottomNavigationBar: ConnectStatus(
+          request: (method,path,{body,query}) async {
+            final api=ref.read(apiClientProvider);
+            return method=='GET' ? await api.get(path,queryParameters:query) : await api.post(path,body:body);
+          },
+          builder: (context,count) => AppBottomNavigation(
+          unreadCount: count,
           currentDestination: currentDestination,
           onDestinationSelected: (destination) {
             switch (destination) {
@@ -52,7 +61,7 @@ class AppScaffold extends StatelessWidget {
                 }
             }
           },
-        ),
+        )),
       ),
     );
   }
