@@ -1,4 +1,4 @@
-import { ArrayMaxSize, ArrayUnique, IsArray, IsBoolean, IsString, IsUUID, Length, ValidateNested } from 'class-validator';
+import { MaxLength, Matches, ArrayMaxSize, ArrayUnique, IsArray, IsBoolean, IsString, IsUUID, Length, ValidateNested } from 'class-validator';
 import { Type } from 'class-transformer';
 
 export class DirectDto {
@@ -17,4 +17,12 @@ export class GroupDto {
 export class MessageDto {
   @IsUUID('4') id!: string;
   @IsString() @Length(1, 10000) body!: string;
+}
+
+export class FileMessageDto {
+  @IsUUID('4') id!: string;
+  @IsString() @MaxLength(10000) body!: string;
+  @IsString() @Length(1, 200) fileName!: string;
+  @IsString() @Length(1, 100) @Matches(/^[a-z0-9.+-]+\/[a-z0-9.+-]+$/i) mimeType!: string;
+  @IsString() @Length(4, 6990508) data!: string;
 }
