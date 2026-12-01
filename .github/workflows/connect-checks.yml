@@ -1,0 +1,43 @@
+name: Connect development checks
+on:
+  push:
+    branches: [feature/pharmaflow-connect]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: connect-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: test
+          POSTGRES_PASSWORD: test
+          POSTGRES_DB: pharmaflow_test
+        ports: ['5432:5432']
+        options: --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      DATABASE_URL: postgresql://test:test@127.0.0.1:5432/pharmaflow_test
+    defaults:
+      run:
+        working-directory: backend/pharmaflow-api
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: backend/pharmaflow-api/package-lock.json
+      - run: npm ci
+      - run: npm run build
+      - run: npx prisma migrate deploy
+      - run: npm test -- --runInBand invoices cheques price-increases orders auth staff-settings
+      - run: node test/accounting-sales.integration.cjs
+      - run: node test/accounting-offset.integration.cjs
+      - run: node test/accounting-existing-payments.integration.cjs
+      - run: node test/price-increases.integration.cjs
+      - run: node test/connect.integration.cjs
