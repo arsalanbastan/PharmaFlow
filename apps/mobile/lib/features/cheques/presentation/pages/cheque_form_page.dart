@@ -1,3 +1,5 @@
+import '../../../settings/presentation/providers/communication_settings_provider.dart';
+import '../../../../shared/widgets/payment_deletion_confirmation.dart';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -763,6 +765,12 @@ class _ChequeFormPageState extends State<ChequeFormPage> {
     }
 
     try {
+      final uuid = cheque.serverUuid;
+      if (!mounted) return;
+      if (uuid == null || uuid.trim().isEmpty) {
+        throw StateError('ابتدا پرداخت را همگام‌سازی کنید.');
+      }
+      if (!await confirmPaymentDeletion(context, ref.read(apiClientProvider), endpoint: '/cheques', uuid: uuid, title: 'چک')) return;
       await _chequeRepository.requestDelete(cheque.id);
       invalidateChequeDependentProviders(providerContainer);
       providerContainer.invalidate(dashboardSummaryProvider);
