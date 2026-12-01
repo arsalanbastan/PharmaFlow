@@ -571,6 +571,8 @@ model AppUser {
 
   sessions    AuthSession[]
   pushDevices PushDevice[]
+  connectMemberships ConnectMember[]
+  connectMessages ConnectMessage[]
 
   @@index([role, isActive])
   @@map("app_users")
@@ -844,4 +846,42 @@ model CompanyOpeningAdjustment {
   company Company @relation(fields: [companyId], references: [id], onDelete: Restrict)
   @@index([companyId, effectiveDate])
   @@map("company_opening_adjustments")
+}
+
+model ConnectConversation {
+  id String @id @default(uuid()) @db.Uuid
+  kind String
+  title String?
+  systemKey String? @unique
+  directKey String? @unique
+  createdById String? @db.Uuid
+  createdAt DateTime @default(now())
+  archivedAt DateTime?
+  members ConnectMember[]
+  messages ConnectMessage[]
+  @@map("connect_conversations")
+}
+
+model ConnectMember {
+  conversationId String @db.Uuid
+  userId String @db.Uuid
+  canSend Boolean @default(true)
+  joinedAt DateTime @default(now())
+  conversation ConnectConversation @relation(fields: [conversationId], references: [id], onDelete: Restrict)
+  user AppUser @relation(fields: [userId], references: [id], onDelete: Restrict)
+  @@id([conversationId, userId])
+  @@index([userId])
+  @@map("connect_members")
+}
+
+model ConnectMessage {
+  id String @id @db.Uuid
+  conversationId String @db.Uuid
+  senderId String @db.Uuid
+  body String
+  createdAt DateTime @default(now())
+  conversation ConnectConversation @relation(fields: [conversationId], references: [id], onDelete: Restrict)
+  sender AppUser @relation(fields: [senderId], references: [id], onDelete: Restrict)
+  @@index([conversationId, createdAt, id])
+  @@map("connect_messages")
 }
