@@ -25,11 +25,11 @@ class ReportsPage extends StatelessWidget {
         if (didPop) {
           return;
         }
-        context.go('/');
+        context.go('/menu');
       },
       child: AppScaffold(
         title: 'گزارشات',
-        currentDestination: AppShellDestination.reports,
+        currentDestination: AppShellDestination.menu,
         body: ListView(
           padding: const EdgeInsets.fromLTRB(12, 12, 12, 16),
           children: [
