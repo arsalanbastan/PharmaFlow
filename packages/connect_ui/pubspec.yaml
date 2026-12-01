@@ -4,6 +4,7 @@ version: 0.1.0
 environment:
   sdk: '>=3.12.0 <4.0.0'
 dependencies:
+  shamsi_date: ^1.1.1
   image_picker: ^1.1.2
   record: ^6.1.2
   audioplayers: ^6.5.1
