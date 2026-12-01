@@ -190,6 +190,9 @@ export class ConnectService {
       await delay(1000, undefined, { signal }).catch(e => { if (!signal?.aborted) throw e; });
     }
   }
+  private async enqueueChatPush(tx: Prisma.TransactionClient, messageId: string) {
+    await tx.pushOutbox.create({data:{eventType:'CONNECT_MESSAGE',aggregateType:'CONNECT_MESSAGE',aggregateId:messageId,targetRole:'CONNECT_MEMBERS',payload:{type:'CONNECT_MESSAGE'}}});
+  }
   async sendFile(actor: AuthPrincipal, id: string, dto: FileMessageDto) {
     const fileName = dto.fileName.trim().replace(/[\\/\x00-\x1f\x7f]/g, '_');
     if (!fileName || !/^[A-Za-z0-9+/]+={0,2}$/.test(dto.data)) throw new BadRequestException('Invalid file');
@@ -218,8 +221,10 @@ export class ConnectService {
     return this.tx(async tx => {
       const replay = await check(tx);
       if (replay) return { id: replay.id };
-      return tx.connectMessage.create({ data: { id: dto.id, conversationId: id, senderId: actor.userId, body, replyToId: dto.replyToId,
+      const created = await tx.connectMessage.create({ data: { id: dto.id, conversationId: id, senderId: actor.userId, body, replyToId: dto.replyToId,
         attachment: { create: { fileName, fileSize: bytes.length, mimeType, storageKey } } }, select: { id: true } });
+      await this.enqueueChatPush(tx,created.id);
+      return created;
     });
   }
   async downloadFile(actor: AuthPrincipal, id: string, messageId: string) {
@@ -286,7 +291,9 @@ export class ConnectService {
         if (existing.senderId!==actor.userId || existing.conversationId!==dto.destinationId || existing.body!==m.body || !existing.forwarded || existing.deletedAt) throw new ConflictException();
         return {id:existing.id};
       }
-      return tx.connectMessage.create({data:{id:dto.id,conversationId:dto.destinationId,senderId:actor.userId,body:m.body,forwarded:true},select:{id:true}});
+      const created=await tx.connectMessage.create({data:{id:dto.id,conversationId:dto.destinationId,senderId:actor.userId,body:m.body,forwarded:true},select:{id:true}});
+      await this.enqueueChatPush(tx,created.id);
+      return created;
     });
   }
   send(actor: AuthPrincipal, id: string, dto: MessageDto) {
@@ -301,7 +308,9 @@ export class ConnectService {
         return existing;
       }
       await this.validateReply(tx, id, dto.replyToId);
-      return tx.connectMessage.create({ data: { id: dto.id, conversationId: id, senderId: actor.userId, body, replyToId: dto.replyToId } });
+      const created=await tx.connectMessage.create({ data: { id: dto.id, conversationId: id, senderId: actor.userId, body, replyToId: dto.replyToId } });
+      await this.enqueueChatPush(tx,created.id);
+      return created;
     });
   }
 }
