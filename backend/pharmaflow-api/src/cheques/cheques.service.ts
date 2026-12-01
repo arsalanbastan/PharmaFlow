@@ -1,10 +1,13 @@
+import { createHash } from 'node:crypto';
 import {
   BadRequestException,
+  ConflictException,
   Injectable,
   Logger,
   NotFoundException,
 } from '@nestjs/common';
 
+import { Prisma } from '@prisma/client';
 import { AuditLogService } from '../audit/audit-log.service';
 import { PrismaService } from '../database/prisma/prisma.service';
 import { enqueueChequeCreatedPush } from '../push/push-outbox.service';
@@ -316,78 +319,45 @@ export class ChequesService {
     });
   }
 
-  async remove(uuid: string) {
-    const existingCheque = await this.prisma.cheque.findFirst({
-      where: {
-        id: uuid,
-        deletedAt: null,
-      },
-    });
+  private deletionToken(payment: {updatedAt: Date}, allocations: {id:string; invoiceId:string; amount:Prisma.Decimal; updatedAt:Date}[]) {
+    return createHash('sha256').update(JSON.stringify([payment.updatedAt.toISOString(),allocations.map(a=>[a.id,a.invoiceId,a.amount.toString(),a.updatedAt.toISOString()])])).digest('hex');
+  }
 
-    if (!existingCheque) {
-      this.logger.warn(
-        JSON.stringify({
-          event: 'cheque.delete',
-          chequeUuid: uuid,
-          previousState: null,
-          newState: null,
-          timestamp: new Date().toISOString(),
-          outcome: 'not_found',
-        }),
-      );
+  async deletionImpact(id:string) {
+    if (!UUID_PATTERN.test(id)) throw new BadRequestException('Invalid payment id.');
+    return this.prisma.$transaction(async tx=>{
+      const payment=await tx.cheque.findUnique({where:{id}});
+      if(!payment || payment.deletedAt) throw new NotFoundException('Payment not found.');
+      const allocations=await tx.chequeInvoiceAllocation.findMany({where:{chequeId:id},orderBy:{id:'asc'},include:{invoice:{select:{invoiceNumber:true}}}});
+      return {paymentId:id,amount:payment.amount.toString(),companyId:payment.companyId,confirmationToken:this.deletionToken(payment,allocations),
+        allocations:allocations.map(a=>({id:a.id,invoiceId:a.invoiceId,invoiceNumber:a.invoice.invoiceNumber,amount:a.amount.toString()}))};
+    },{isolationLevel:Prisma.TransactionIsolationLevel.RepeatableRead});
+  }
 
-      throw new NotFoundException('Cheque not found');
-    }
-
-    const now = new Date();
-
-    const deletedCheque = await this.prisma.$transaction(async (tx) => {
-      const deleted = await tx.cheque.update({
-        where: {
-          id: uuid,
-        },
-        data: {
-          archivedAt: now,
-          deletedAt: now,
-        },
-      });
-
-      await this.auditLog.record(
-        {
-          action: 'DELETE',
-          entityType: 'CHEQUE',
-          entityId: deleted.id,
-          before: existingCheque,
-          after: deleted,
-        },
-        tx,
-      );
-
+  async remove(id:string, confirmationToken?:string) {
+    if (!UUID_PATTERN.test(id)) throw new BadRequestException('Invalid payment id.');
+    return this.prisma.$transaction(async tx=>{
+      await tx.$queryRaw`SELECT id FROM "cheques" WHERE id = ${id}::uuid FOR UPDATE`;
+      const previous=await tx.cheque.findUnique({where:{id}});
+      if(!previous) throw new NotFoundException('Payment not found.');
+      if(previous.deletedAt) return previous;
+      const allocations=await tx.chequeInvoiceAllocation.findMany({where:{chequeId:id},orderBy:{id:'asc'}});
+      if(allocations.length && confirmationToken!==this.deletionToken(previous,allocations)) {
+        throw new ConflictException({code:'ACCOUNTING_PAYMENT_PROTECTED',message:'Payment is allocated to invoices. Review deletion impact and explicitly confirm.'});
+      }
+      if(confirmationToken && confirmationToken!==this.deletionToken(previous,allocations)) {
+        throw new ConflictException({code:'ACCOUNTING_PAYMENT_PROTECTED',message:'Payment changed. Review deletion impact again.'});
+      }
+      for(const allocation of allocations){
+        await tx.chequeInvoiceAllocation.delete({where:{id:allocation.id}});
+        await this.auditLog.record({action:'RELEASE_INVOICE_PAYMENT_ALLOCATION',entityType:'ARSEN_INVOICE',entityId:allocation.invoiceId,
+          before:{allocationId:allocation.id,paymentId:id,kind:'CHEQUE',amount:allocation.amount.toString()},
+          after:{released:true,reason:'Confirmed payment deletion'}},tx);
+      }
+      const deleted=await tx.cheque.update({where:{id},data:{deletedAt:new Date(),archivedAt:new Date()}});
+      await this.auditLog.record({action:'DELETE',entityType:'CHEQUE',entityId:id,before:previous,after:deleted},tx);
       return deleted;
-    });
-
-    this.logger.log(
-      JSON.stringify({
-        event: 'cheque.delete',
-        chequeUuid: uuid,
-        previousState: {
-          id: existingCheque.id,
-          archivedAt: existingCheque.archivedAt,
-          deletedAt: existingCheque.deletedAt,
-          status: existingCheque.status,
-          updatedAt: existingCheque.updatedAt,
-        },
-        newState: {
-          id: deletedCheque.id,
-          archivedAt: deletedCheque.archivedAt,
-          deletedAt: deletedCheque.deletedAt,
-          status: deletedCheque.status,
-          updatedAt: deletedCheque.updatedAt,
-        },
-        timestamp: now.toISOString(),
-        outcome: 'soft_deleted',
-      }),
-    );
+    },{isolationLevel:Prisma.TransactionIsolationLevel.Serializable});
   }
 
   private parseChangesLimit(rawLimit?: string) {
