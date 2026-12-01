@@ -1,5 +1,9 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:typed_data';
+import 'package:image_picker/image_picker.dart';
+import 'package:record/record.dart';
+import 'package:audioplayers/audioplayers.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:share_plus/share_plus.dart';
 import 'dart:math';
@@ -234,6 +238,17 @@ class _ConversationPageState extends State<_ConversationPage> {
   PlatformFile? _file;
   bool _picking = false;
   bool _downloading = false;
+  bool _recording = false;
+  bool _recordBusy = false;
+  bool _playingBusy = false;
+  final _recorder = AudioRecorder();
+  final _player = AudioPlayer();
+  StreamSubscription<Uint8List>? _audioStream;
+  StreamSubscription<void>? _playComplete;
+  BytesBuilder? _recordBytes;
+  Timer? _recordLimit;
+  String? _playingId;
+  final Map<String, Uint8List> _previews = {};
   String get _filePath => '/connect/conversations/${widget.id}/files';
   String get _path => '/connect/conversations/${widget.id}/messages';
   @override
@@ -241,9 +256,20 @@ class _ConversationPageState extends State<_ConversationPage> {
     super.initState();
     unawaited(_load());
     _subscription = widget.changes.listen((_) => unawaited(_load()));
+    _playComplete = _player.onPlayerComplete.listen((_) { if (mounted) setState(() => _playingId = null); });
   }
   @override
-  void dispose() { unawaited(_subscription?.cancel()); _text.dispose(); super.dispose(); }
+  void dispose() {
+    _recordLimit?.cancel();
+    unawaited(_subscription?.cancel());
+    unawaited(_playComplete?.cancel());
+    unawaited(_audioStream?.cancel());
+    unawaited(_recorder.dispose());
+    unawaited(_player.dispose());
+    _previews.clear();
+    _text.dispose();
+    super.dispose();
+  }
   Future<void> _load() async {
     if (!mounted) return;
     if (_loading) { _reloadQueued = true; return; }
@@ -266,7 +292,9 @@ class _ConversationPageState extends State<_ConversationPage> {
         _failed = false;
       });
     } catch (_) {
-      if (mounted) setState(() { _messages = []; _hasOlder = true; _failed = true; });
+      _previews.clear();
+      unawaited(_player.stop().catchError((Object _) {}));
+      if (mounted) setState(() { _playingId = null; _messages = []; _hasOlder = true; _failed = true; });
     } finally { _finishLoad(); }
   }
   void _finishLoad() {
@@ -290,8 +318,123 @@ class _ConversationPageState extends State<_ConversationPage> {
       if (mounted) setState(() { _messages = []; _failed = true; });
     } finally { _finishLoad(); }
   }
+  bool get _composerLocked => _sending || _picking || _pending != null || _recording || _recordBusy;
+  void _mediaError(String message) {
+    if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  Future<void> _camera() async {
+    if (_composerLocked) return;
+    setState(() => _picking = true);
+    try {
+      final image = await ImagePicker().pickImage(source: ImageSource.camera, imageQuality: 80, maxWidth: 1920, maxHeight: 1920);
+      if (!mounted || image == null) return;
+      final size = await image.length();
+      if (size < 1 || size > 5242880) { _mediaError('حداکثر حجم عکس ۵ مگابایت است.'); return; }
+      final bytes = await image.readAsBytes();
+      if (!mounted) return;
+      if (bytes.length != size) throw StateError('Invalid image size');
+      setState(() => _file = PlatformFile(name: image.name, size: size, bytes: bytes));
+    } catch (_) { _mediaError('دوربین در دسترس نیست یا مجوز آن داده نشده است.'); }
+    finally { if (mounted) setState(() => _picking = false); }
+  }
+
+  Future<void> _startVoice() async {
+    if (_composerLocked || _file != null) return;
+    setState(() => _recordBusy = true);
+    try {
+      if (!await _recorder.hasPermission()) { _mediaError('مجوز میکروفون داده نشده است.'); return; }
+      if (!mounted) return;
+      await _player.stop();
+      final stream = await _recorder.startStream(const RecordConfig(encoder: AudioEncoder.pcm16bits, sampleRate: 16000, numChannels: 1));
+      if (!mounted) { await _recorder.stop(); return; }
+      _recordBytes = BytesBuilder(copy: false);
+      _audioStream = stream.listen((bytes) {
+        final buffer = _recordBytes;
+        if (buffer == null) return;
+        if (buffer.length + bytes.length <= 4800000) { buffer.add(bytes); }
+        else { unawaited(_stopVoice()); }
+      }, onError: (Object error) { unawaited(_stopVoice(discard: true)); });
+      setState(() { _recording = true; _playingId = null; });
+      _recordLimit = Timer(const Duration(seconds: 140), () => unawaited(_stopVoice()));
+    } catch (_) { _mediaError('ضبط صدا در این دستگاه یا مرورگر ممکن نیست.'); }
+    finally { if (mounted) setState(() => _recordBusy = false); }
+  }
+
+  Future<void> _stopVoice({bool discard = false}) async {
+    if (!_recording || _recordBusy) return;
+    setState(() => _recordBusy = true);
+    _recordLimit?.cancel();
+    try {
+      await _recorder.stop();
+      await _audioStream?.cancel();
+      _audioStream = null;
+      final bytes = _recordBytes?.takeBytes();
+      if (!mounted || discard || bytes == null || bytes.length < 3200) return;
+      final wav = _wav(bytes);
+      setState(() => _file = PlatformFile(name: 'voice-${DateTime.now().millisecondsSinceEpoch}.wav', size: wav.length, bytes: wav));
+    } catch (_) { _mediaError('ذخیره ویس ناموفق بود.'); }
+    finally {
+      _recordBytes = null;
+      if (mounted) setState(() { _recording = false; _recordBusy = false; });
+    }
+  }
+
+  Uint8List _wav(Uint8List pcm) {
+    final header = ByteData(44);
+    void ascii(int offset, String value) {
+      for (var i = 0; i < value.length; i++) { header.setUint8(offset+i,value.codeUnitAt(i)); }
+    }
+    ascii(0,'RIFF'); header.setUint32(4,36+pcm.length,Endian.little);
+    ascii(8,'WAVE'); ascii(12,'fmt '); header.setUint32(16,16,Endian.little);
+    header.setUint16(20,1,Endian.little); header.setUint16(22,1,Endian.little);
+    header.setUint32(24,16000,Endian.little); header.setUint32(28,32000,Endian.little);
+    header.setUint16(32,2,Endian.little); header.setUint16(34,16,Endian.little);
+    ascii(36,'data'); header.setUint32(40,pcm.length,Endian.little);
+    return Uint8List.fromList([...header.buffer.asUint8List(), ...pcm]);
+  }
+
+  Future<Uint8List> _fetchMedia(_Json message) async {
+    final result = _Json.from(await widget.request('GET', '$_filePath/${message['id']}') as Map);
+    final bytes = base64Decode(result['data'] as String);
+    if (bytes.length > 5242880 || bytes.length != (message['attachment'] as Map)['fileSize']) throw StateError('Invalid file size');
+    return bytes;
+  }
+
+  Future<void> _preview(_Json message) async {
+    if (_downloading) return;
+    setState(() => _downloading = true);
+    try {
+      final id = message['id'].toString();
+      final bytes = await _fetchMedia(message);
+      if (!mounted) return;
+      setState(() {
+        _previews.clear();
+        _previews[id] = bytes;
+      });
+    } catch (_) { _mediaError('نمایش عکس ناموفق بود.'); }
+    finally { if (mounted) setState(() => _downloading = false); }
+  }
+
+  Future<void> _play(_Json message) async {
+    if (_playingBusy || _recording || _recordBusy) return;
+    setState(() => _playingBusy = true);
+    try {
+      final id = message['id'].toString();
+      await _player.stop();
+      if (!mounted) return;
+      if (_playingId == id) { setState(() => _playingId = null); return; }
+      setState(() => _playingId = null);
+      final bytes = await _fetchMedia(message);
+      if (!mounted) return;
+      await _player.play(BytesSource(bytes, mimeType: (message['attachment'] as Map)['mimeType'].toString()));
+      if (mounted) setState(() => _playingId = id);
+    } catch (_) { _mediaError('پخش فایل صوتی ناموفق بود.'); }
+    finally { if (mounted) setState(() => _playingBusy = false); }
+  }
+
   Future<void> _pickFile() async {
-    if (_picking || _sending || _pending != null) return;
+    if (_composerLocked) return;
     setState(() => _picking = true);
     try {
       final result = await FilePicker.platform.pickFiles(type: FileType.any, withData: true);
@@ -332,7 +475,7 @@ class _ConversationPageState extends State<_ConversationPage> {
     } finally { if (mounted) setState(() => _downloading = false); }
   }
   Future<void> _send() async {
-    if (_sending || _picking) return;
+    if (_sending || _picking || _recording || _recordBusy) return;
     final body = _text.text.trim();
     if (_pending == null && body.isEmpty && _file == null) return;
     final file = _file;
@@ -368,6 +511,13 @@ class _ConversationPageState extends State<_ConversationPage> {
           decoration:BoxDecoration(color:mine?colors.primaryContainer:colors.surfaceContainerHighest,borderRadius:BorderRadius.circular(14)),
           child:Column(crossAxisAlignment:CrossAxisAlignment.start,mainAxisSize:MainAxisSize.min,children:[
             if (!mine) Text(sender['displayName'].toString(),style:TextStyle(color:colors.primary,fontWeight:FontWeight.bold)),
+            if (m['attachment'] is Map && (m['attachment'] as Map)['mimeType'].toString().startsWith('image/'))
+              if (_previews.containsKey(m['id'].toString()))
+                Image.memory(_previews[m['id'].toString()]!, width: 240, height: 180, fit: BoxFit.contain, cacheWidth: 720, errorBuilder: (_,error,stack) => const Text('تصویر قابل نمایش نیست'))
+              else
+                TextButton.icon(onPressed:_downloading?null:()=>_preview(m),icon:const Icon(Icons.image_outlined),label:const Text('نمایش عکس')),
+            if (m['attachment'] is Map && (m['attachment'] as Map)['mimeType'].toString().startsWith('audio/'))
+              TextButton.icon(onPressed:_playingBusy || _recording || _recordBusy?null:()=>_play(m),icon:Icon(_playingId==m['id']?Icons.stop_circle_outlined:Icons.play_circle_outline),label:Text(_playingId==m['id']?'توقف پخش':'پخش صدا')),
             if (m['attachment'] is Map)
               TextButton.icon(
                 onPressed: _downloading ? null : () => _download(m),
@@ -380,11 +530,14 @@ class _ConversationPageState extends State<_ConversationPage> {
         ));
       })),
       if (_pending!=null && !_sending) const Text('پیام در انتظار تأیید ارسال'),
+      if (_recording) ListTile(leading:const Icon(Icons.mic,color:Colors.red),title:const Text('در حال ضبط صدا...'),trailing:Row(mainAxisSize:MainAxisSize.min,children:[IconButton(tooltip:'لغو ضبط',onPressed:_recordBusy?null:()=>_stopVoice(discard:true),icon:const Icon(Icons.delete_outline)),IconButton(tooltip:'پایان ضبط',onPressed:_recordBusy?null:()=>_stopVoice(),icon:const Icon(Icons.stop_circle_outlined))])),
       if (_file != null) ListTile(leading:const Icon(Icons.insert_drive_file_outlined),title:Text(_file!.name,maxLines:1,overflow:TextOverflow.ellipsis),trailing:IconButton(onPressed:_sending || _pending!=null?null:()=>setState(()=>_file=null),icon:const Icon(Icons.close))),
       Padding(padding:const EdgeInsets.all(8),child:Row(children:[
-        IconButton(tooltip:'پیوست فایل',onPressed:_sending || _pending!=null || _picking?null:_pickFile,icon:const Icon(Icons.attach_file)),
-        Expanded(child:TextField(controller:_text,enabled:!_sending && _pending==null,minLines:1,maxLines:4,maxLength:10000,decoration:const InputDecoration(hintText:'پیام خود را بنویسید...',counterText:''))),
-        IconButton(tooltip:'ارسال',onPressed:_sending || _picking?null:_send,icon:const Icon(Icons.send)),
+        IconButton(tooltip:'پیوست فایل',onPressed:_composerLocked?null:_pickFile,icon:const Icon(Icons.attach_file)),
+        IconButton(tooltip:'دوربین',onPressed:_composerLocked?null:_camera,icon:const Icon(Icons.camera_alt_outlined)),
+        Expanded(child:TextField(controller:_text,enabled:!_composerLocked,minLines:1,maxLines:4,maxLength:10000,decoration:const InputDecoration(hintText:'پیام خود را بنویسید...',counterText:''))),
+        if (_file==null && _pending==null && !_recording) IconButton(tooltip:'ضبط ویس',onPressed:_composerLocked?null:_startVoice,icon:const Icon(Icons.mic_none)),
+        IconButton(tooltip:'ارسال',onPressed:_sending || _picking || _recording || _recordBusy?null:_send,icon:const Icon(Icons.send)),
       ])),
     ])),
   ));
