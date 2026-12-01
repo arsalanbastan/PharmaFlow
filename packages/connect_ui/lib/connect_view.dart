@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'connect_tasks.dart';
 import 'dart:convert';
 import 'dart:typed_data';
 import 'package:image_picker/image_picker.dart';
@@ -37,6 +38,7 @@ class _ConnectPageState extends State<ConnectView> {
   List<_Json> _items = [];
   String _search = '';
   String _filter = 'ALL';
+  bool _tasksSelected = false;
   bool _busy = false;
   bool _reloadQueued = false;
   bool _failed = false;
@@ -196,6 +198,8 @@ class _ConnectPageState extends State<ConnectView> {
     final me = widget.userId;
     final visible = _items.where((r) => (_filter == 'ALL' || r['kind'] == _filter) && _title(r,me).contains(_search)).toList();
     return Column(children: [
+      Padding(padding:const EdgeInsets.symmetric(horizontal:8,vertical:4),child:SegmentedButton<bool>(segments:const [ButtonSegment(value:false,label:Text('گفتگوها'),icon:Icon(Icons.chat_outlined)),ButtonSegment(value:true,label:Text('وظایف'),icon:Icon(Icons.assignment_outlined))],selected:{_tasksSelected},onSelectionChanged:(v)=>setState(()=>_tasksSelected=v.first))),
+      if(_tasksSelected) Expanded(child:ConnectTasks(request:_request,manager:widget.manager,userId:widget.userId)) else ...[
       Row(children: [
         Expanded(child: Padding(padding: const EdgeInsets.all(8),child: TextField(onChanged: (v) => setState(() => _search = v.trim()), decoration: const InputDecoration(hintText:'جستجوی گفتگوها',prefixIcon: Icon(Icons.search))))),
         IconButton(tooltip:'گفتگوی خصوصی جدید',onPressed: () => _direct(me),icon: const Icon(Icons.chat_outlined)),
@@ -234,6 +238,7 @@ class _ConnectPageState extends State<ConnectView> {
           onTap: () => _open(row['id'].toString(),_title(row,me),me),
         ),
       ]))),
+      ],
     ]);
   }
 }
