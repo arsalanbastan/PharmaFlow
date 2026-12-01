@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import {
   BadRequestException,
   ConflictException,
@@ -307,34 +308,45 @@ export class CashPaymentsService {
     });
   }
 
-  async remove(id: string) {
-    return this.prisma.$transaction(async (tx) => {
+  private deletionToken(payment: {updatedAt: Date}, allocations: {id:string; invoiceId:string; amount:Prisma.Decimal; updatedAt:Date}[]) {
+    return createHash('sha256').update(JSON.stringify([payment.updatedAt.toISOString(),allocations.map(a=>[a.id,a.invoiceId,a.amount.toString(),a.updatedAt.toISOString()])])).digest('hex');
+  }
+
+  async deletionImpact(id:string) {
+    if (!UUID_PATTERN.test(id)) throw new BadRequestException('Invalid payment id.');
+    return this.prisma.$transaction(async tx=>{
+      const payment=await tx.cashPayment.findUnique({where:{id}});
+      if(!payment || payment.deletedAt) throw new NotFoundException('Payment not found.');
+      const allocations=await tx.cashPaymentInvoiceAllocation.findMany({where:{cashPaymentId:id},orderBy:{id:'asc'},include:{invoice:{select:{invoiceNumber:true}}}});
+      return {paymentId:id,amount:payment.amount.toString(),companyId:payment.companyId,confirmationToken:this.deletionToken(payment,allocations),
+        allocations:allocations.map(a=>({id:a.id,invoiceId:a.invoiceId,invoiceNumber:a.invoice.invoiceNumber,amount:a.amount.toString()}))};
+    },{isolationLevel:Prisma.TransactionIsolationLevel.RepeatableRead});
+  }
+
+  async remove(id:string, confirmationToken?:string) {
+    if (!UUID_PATTERN.test(id)) throw new BadRequestException('Invalid payment id.');
+    return this.prisma.$transaction(async tx=>{
       await tx.$queryRaw`SELECT id FROM "cash_payments" WHERE id = ${id}::uuid FOR UPDATE`;
-      const previous = await tx.cashPayment.findUnique({ where: { id } });
-      if (previous == null) {
-        throw new NotFoundException('Cash payment not found.');
+      const previous=await tx.cashPayment.findUnique({where:{id}});
+      if(!previous) throw new NotFoundException('Payment not found.');
+      if(previous.deletedAt) return previous;
+      const allocations=await tx.cashPaymentInvoiceAllocation.findMany({where:{cashPaymentId:id},orderBy:{id:'asc'}});
+      if(allocations.length && confirmationToken!==this.deletionToken(previous,allocations)) {
+        throw new ConflictException({code:'ACCOUNTING_PAYMENT_PROTECTED',message:'Payment is allocated to invoices. Review deletion impact and explicitly confirm.'});
       }
-      // A repeated offline deletion is safe and must not create another audit event.
-      if (previous.deletedAt != null) return previous;
-      const allocations = await tx.cashPaymentInvoiceAllocation.count({
-        where: { cashPaymentId: id },
-      });
-      if (allocations > 0) {
-        throw new ConflictException({
-          code: 'ACCOUNTING_PAYMENT_PROTECTED',
-          message: 'Cash payment is allocated to invoices. Release allocations before deletion.',
-        });
+      if(confirmationToken && confirmationToken!==this.deletionToken(previous,allocations)) {
+        throw new ConflictException({code:'ACCOUNTING_PAYMENT_PROTECTED',message:'Payment changed. Review deletion impact again.'});
       }
-      const deleted = await tx.cashPayment.update({
-        where: { id },
-        data: { deletedAt: new Date() },
-      });
-      await this.auditLog.record({
-        action: 'DELETE', entityType: 'CASH_PAYMENT', entityId: deleted.id,
-        before: previous, after: deleted,
-      }, tx);
+      for(const allocation of allocations){
+        await tx.cashPaymentInvoiceAllocation.delete({where:{id:allocation.id}});
+        await this.auditLog.record({action:'RELEASE_INVOICE_PAYMENT_ALLOCATION',entityType:'ARSEN_INVOICE',entityId:allocation.invoiceId,
+          before:{allocationId:allocation.id,paymentId:id,kind:'CASH',amount:allocation.amount.toString()},
+          after:{released:true,reason:'Confirmed payment deletion'}},tx);
+      }
+      const deleted=await tx.cashPayment.update({where:{id},data:{deletedAt:new Date()}});
+      await this.auditLog.record({action:'DELETE',entityType:'CASH_PAYMENT',entityId:id,before:previous,after:deleted},tx);
       return deleted;
-    });
+    },{isolationLevel:Prisma.TransactionIsolationLevel.Serializable});
   }
 
   private parseChangesLimit(rawLimit?: string) {
