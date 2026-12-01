@@ -31,20 +31,42 @@ class _ConnectPageState extends State<ConnectView> {
   String _filter = 'ALL';
   bool _busy = false;
   bool _failed = false;
-  Timer? _timer;
+  String? _changeToken;
+  final _changes = StreamController<void>.broadcast();
   ConnectRequest get _request => widget.request;
 
   @override
   void initState() {
     super.initState();
     Future.microtask(_load);
-    _timer = Timer.periodic(const Duration(seconds: 10), (_) => unawaited(_load()));
+    unawaited(_watchChanges());
   }
 
   @override
   void dispose() {
-    _timer?.cancel();
+    unawaited(_changes.close());
     super.dispose();
+  }
+
+  Future<void> _watchChanges() async {
+    while (mounted) {
+      try {
+        final result = _Json.from(await _request('GET', '/connect/changes',
+          query: _changeToken == null ? null : {'since': _changeToken!}) as Map);
+        if (!mounted) return;
+        final token = result['token'] as String;
+        if (token != _changeToken || _failed) {
+          _changeToken = token;
+          await _load();
+          if (mounted) _changes.add(null);
+        }
+      } catch (_) {
+        if (!mounted) return;
+        await _load();
+        if (mounted) _changes.add(null);
+        await Future<void>.delayed(const Duration(seconds: 3));
+      }
+    }
   }
 
   Future<void> _load() async {
@@ -117,7 +139,7 @@ class _ConnectPageState extends State<ConnectView> {
 
   Future<void> _open(String id, String title, String me) async {
     if (!mounted) return;
-    await Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => _ConversationPage(request: _request, id: id, title: title, me: me)));
+    await Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => _ConversationPage(request: _request, changes: _changes.stream, id: id, title: title, me: me)));
     await _load();
   }
 
@@ -180,8 +202,9 @@ class _ConnectPageState extends State<ConnectView> {
 }
 
 class _ConversationPage extends StatefulWidget {
-  const _ConversationPage({required this.request,required this.id,required this.title,required this.me});
+  const _ConversationPage({required this.request,required this.changes,required this.id,required this.title,required this.me});
   final ConnectRequest request;
+  final Stream<void> changes;
   final String id,title,me;
   @override
   State<_ConversationPage> createState() => _ConversationPageState();
@@ -190,7 +213,8 @@ class _ConversationPage extends StatefulWidget {
 class _ConversationPageState extends State<_ConversationPage> {
   final _text = TextEditingController();
   List<_Json> _messages = [];
-  Timer? _timer;
+  StreamSubscription<void>? _subscription;
+  bool _hasOlder = true;
   bool _loading = false, _sending = false, _failed = false;
   _Json? _pending;
   String get _path => '/connect/conversations/${widget.id}/messages';
@@ -198,19 +222,48 @@ class _ConversationPageState extends State<_ConversationPage> {
   void initState() {
     super.initState();
     unawaited(_load());
-    _timer = Timer.periodic(const Duration(seconds:5),(_) => unawaited(_load()));
+    _subscription = widget.changes.listen((_) => unawaited(_load()));
   }
   @override
-  void dispose() { _timer?.cancel(); _text.dispose(); super.dispose(); }
+  void dispose() { unawaited(_subscription?.cancel()); _text.dispose(); super.dispose(); }
   Future<void> _load() async {
     if (!mounted || _loading) return;
     _loading = true;
     try {
       final rows = _rows(await widget.request('GET', _path));
-      if (mounted) setState(() { _messages = rows; _failed = false; });
+      if (mounted) setState(() {
+        final incomingIds = rows.map((r) => r['id']).toSet();
+        final overlap = _messages.any((r) => incomingIds.contains(r['id']));
+        // If a burst exceeded the latest page, reset the window instead of
+        // presenting a discontinuous history. Older pages remain fetchable.
+        if (overlap && rows.isNotEmpty) {
+          final oldTail = _messages.skipWhile((m) => !incomingIds.contains(m['id']))
+            .where((m) => !incomingIds.contains(m['id']));
+          _messages = [...rows, ...oldTail];
+        } else {
+          _messages = rows;
+          _hasOlder = rows.length == 50;
+        }
+        _failed = false;
+      });
     } catch (_) {
       if (mounted) setState(() { _messages = []; _failed = true; });
     } finally { _loading = false; }
+  }
+  Future<void> _older() async {
+    if (_loading || !_hasOlder || _messages.isEmpty) return;
+    setState(() => _loading = true);
+    try {
+      final rows = _rows(await widget.request('GET', _path, query: {'before': _messages.last['id'].toString()}));
+      if (!mounted) return;
+      final seen = _messages.map((m) => m['id']).toSet();
+      setState(() {
+        _messages.addAll(rows.where((m) => seen.add(m['id'])));
+        _hasOlder = rows.length == 50;
+      });
+    } catch (_) {
+      if (mounted) setState(() { _messages = []; _failed = true; });
+    } finally { if (mounted) setState(() => _loading = false); }
   }
   Future<void> _send() async {
     if (_sending) return;
@@ -231,7 +284,8 @@ class _ConversationPageState extends State<_ConversationPage> {
     appBar:AppBar(title:Text(widget.title),actions:[IconButton(onPressed:_load,icon:const Icon(Icons.refresh))]),
     body:SafeArea(child:Column(children:[
       if (_failed) const ListTile(leading:Icon(Icons.cloud_off),title:Text('دریافت پیام‌ها ناموفق بود')),
-      Expanded(child:ListView.builder(reverse:true,padding:const EdgeInsets.all(12),itemCount:_messages.length,itemBuilder:(context,index){
+      Expanded(child:ListView.builder(reverse:true,padding:const EdgeInsets.all(12),itemCount:_messages.length+(_hasOlder && _messages.isNotEmpty?1:0),itemBuilder:(context,index){
+        if(index==_messages.length) return TextButton(onPressed:_loading?null:_older,child:const Text('نمایش پیام‌های قدیمی‌تر'));
         final m = _messages[index];
         final sender = _Json.from(m['sender'] as Map);
         final mine = sender['id']==widget.me;
