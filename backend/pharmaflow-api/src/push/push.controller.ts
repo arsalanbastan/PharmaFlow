@@ -18,6 +18,7 @@ import { PushDeviceService } from './push-device.service';
 export class PushController {
   constructor(private readonly pushDevices: PushDeviceService) {}
 
+  @Roles('MANAGER','STAFF')
   @Post('devices/register')
   register(
     @CurrentUser() user: AuthPrincipal,
@@ -57,6 +58,7 @@ export class PushController {
     return this.pushDevices.acknowledgeAllNotifications(user, dto);
   }
 
+  @Roles('MANAGER','STAFF')
   @Post('devices/unregister')
   unregister(
     @CurrentUser() user: AuthPrincipal,
