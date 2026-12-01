@@ -54,4 +54,4 @@ jobs:
           channel: stable
       - run: flutter pub get
       - run: flutter analyze --no-pub --no-fatal-infos lib/features/connect lib/features/menu lib/features/reports lib/core/router lib/shared/app_shell
-      - run: flutter test test/connect_navigation_test.dart
+      - run: flutter test test/shared/app_shell/app_bottom_navigation_test.dart
