@@ -264,8 +264,8 @@ class _ConversationPageState extends State<_ConversationPage> {
     unawaited(_subscription?.cancel());
     unawaited(_playComplete?.cancel());
     unawaited(_audioStream?.cancel());
-    unawaited(_recorder.dispose());
-    unawaited(_player.dispose());
+    unawaited(_recorder.dispose().catchError((Object _) {}));
+    unawaited(_player.dispose().catchError((Object _) {}));
     _previews.clear();
     _text.dispose();
     super.dispose();
@@ -315,7 +315,8 @@ class _ConversationPageState extends State<_ConversationPage> {
         _hasOlder = rows.length == 50;
       });
     } catch (_) {
-      if (mounted) setState(() { _messages = []; _failed = true; });
+      if (mounted) setState(() { _previews.clear(); _messages = []; _hasOlder = true; _failed = true; _playingId = null; });
+      unawaited(_player.stop().catchError((Object _) {}));
     } finally { _finishLoad(); }
   }
   bool get _composerLocked => _sending || _picking || _pending != null || _recording || _recordBusy;
@@ -340,7 +341,7 @@ class _ConversationPageState extends State<_ConversationPage> {
   }
 
   Future<void> _startVoice() async {
-    if (_composerLocked || _file != null) return;
+    if (_composerLocked || _file != null || _playingBusy) return;
     setState(() => _recordBusy = true);
     try {
       if (!await _recorder.hasPermission()) { _mediaError('مجوز میکروفون داده نشده است.'); return; }
@@ -370,7 +371,7 @@ class _ConversationPageState extends State<_ConversationPage> {
       await _audioStream?.cancel();
       _audioStream = null;
       final bytes = _recordBytes?.takeBytes();
-      if (!mounted || discard || bytes == null || bytes.length < 3200) return;
+      if (!mounted || discard || bytes == null || bytes.length < 3200 || bytes.length.isOdd) return;
       final wav = _wav(bytes);
       setState(() => _file = PlatformFile(name: 'voice-${DateTime.now().millisecondsSinceEpoch}.wav', size: wav.length, bytes: wav));
     } catch (_) { _mediaError('ذخیره ویس ناموفق بود.'); }
@@ -421,9 +422,10 @@ class _ConversationPageState extends State<_ConversationPage> {
     setState(() => _playingBusy = true);
     try {
       final id = message['id'].toString();
+      final wasPlaying = _playingId == id;
       await _player.stop();
       if (!mounted) return;
-      if (_playingId == id) { setState(() => _playingId = null); return; }
+      if (wasPlaying) { setState(() => _playingId = null); return; }
       setState(() => _playingId = null);
       final bytes = await _fetchMedia(message);
       if (!mounted) return;
