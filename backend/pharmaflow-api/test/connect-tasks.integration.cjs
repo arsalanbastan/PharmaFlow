@@ -3,7 +3,9 @@ const {randomUUID}=require('node:crypto');
 const {PrismaClient}=require('@prisma/client');
 const {ConnectTaskService}=require('../dist/src/connect/connect-task.service');
 const db=new PrismaClient();
-const svc=new ConnectTaskService(db);
+const objects=new Map();
+const storage={async put(key,bytes){objects.set(key,Buffer.from(bytes));},async get(key,size){const bytes=objects.get(key);assert.equal(bytes.length,size);return bytes;}};
+const svc=new ConnectTaskService(db,storage);
 async function run(){
  const actors=[];
  for(const role of ['MANAGER','STAFF','STAFF','STAFF']){
@@ -44,6 +46,25 @@ async function run(){
  assert.equal((await svc.complete(a,late.id)).status,'OVERDUE');
  assert.equal((await svc.complete(b,late.id)).status,'AWAITING_APPROVAL');
  await assert.rejects(()=>svc.create(manager,{...dto,id:randomUUID(),userIds:[randomUUID()]}),e=>e.getStatus()===400);
+ const proof={...dto,id:randomUUID(),requiresEvidence:true,userIds:[a.userId]};
+ await svc.create(manager,proof);
+ const edit={...proof,title:'edited',revision:0,userIds:[b.userId]};
+ await assert.rejects(()=>svc.edit(a,proof.id,edit),e=>e.getStatus()===403);
+ assert.equal((await svc.edit(manager,proof.id,edit)).revision,1);
+ await assert.rejects(()=>svc.edit(manager,proof.id,edit),e=>e.getStatus()===409);
+ await assert.rejects(()=>svc.complete(a,proof.id,'old',0),e=>e.getStatus()===404);
+ await assert.rejects(()=>svc.complete(b,proof.id,'old',0),e=>e.getStatus()===409);
+ await assert.rejects(()=>svc.complete(b,proof.id,'missing',1),e=>e.getStatus()===400);
+ await assert.rejects(()=>svc.complete(b,proof.id,'bad',1,{fileName:'bad.pdf',data:'invalid!'}),e=>e.getStatus()===400);
+ const evidence={fileName:'proof.pdf',data:Buffer.from('test evidence').toString('base64')};
+ const completed=await svc.complete(b,proof.id,'done',1,evidence);
+ assert.equal(completed.status,'AWAITING_APPROVAL');
+ assert.equal(completed.assignments[0].hasEvidence,true);
+ assert.equal('evidenceStorageKey' in completed.assignments[0],false);
+ assert.equal((await svc.downloadEvidence(manager,proof.id,b.userId)).data,evidence.data);
+ assert.equal((await svc.downloadEvidence(b,proof.id,b.userId)).data,evidence.data);
+ await assert.rejects(()=>svc.downloadEvidence(a,proof.id,b.userId),e=>e.getStatus()===404);
+ await assert.rejects(()=>svc.edit(manager,proof.id,{...edit,revision:1}),e=>e.getStatus()===409);
  console.log('CONNECT_TASKS_INTEGRATION=PASS');
 }
 run().catch(e=>{console.error(e);process.exitCode=1;}).finally(()=>db.$disconnect());
