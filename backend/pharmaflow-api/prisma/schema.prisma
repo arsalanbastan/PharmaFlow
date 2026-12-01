@@ -879,9 +879,20 @@ model ConnectMessage {
   conversationId String @db.Uuid
   senderId String @db.Uuid
   body String
+  attachment ConnectAttachment?
   createdAt DateTime @default(now())
   conversation ConnectConversation @relation(fields: [conversationId], references: [id], onDelete: Restrict)
   sender AppUser @relation(fields: [senderId], references: [id], onDelete: Restrict)
   @@index([conversationId, createdAt, id])
   @@map("connect_messages")
+}
+
+model ConnectAttachment {
+  messageId String @id @db.Uuid
+  fileName String
+  fileSize Int
+  mimeType String
+  storageKey String @unique
+  message ConnectMessage @relation(fields: [messageId], references: [id], onDelete: Restrict)
+  @@map("connect_attachments")
 }
