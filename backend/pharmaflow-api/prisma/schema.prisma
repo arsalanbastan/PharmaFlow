@@ -880,6 +880,11 @@ model ConnectMessage {
   senderId String @db.Uuid
   body String
   attachment ConnectAttachment?
+  replyToId String? @db.Uuid
+  editedAt DateTime?
+  deletedAt DateTime?
+  forwarded Boolean @default(false)
+  reactions ConnectReaction[]
   createdAt DateTime @default(now())
   conversation ConnectConversation @relation(fields: [conversationId], references: [id], onDelete: Restrict)
   sender AppUser @relation(fields: [senderId], references: [id], onDelete: Restrict)
@@ -895,4 +900,13 @@ model ConnectAttachment {
   storageKey String @unique
   message ConnectMessage @relation(fields: [messageId], references: [id], onDelete: Restrict)
   @@map("connect_attachments")
+}
+
+model ConnectReaction {
+  messageId String @db.Uuid
+  userId String @db.Uuid
+  emoji String
+  message ConnectMessage @relation(fields: [messageId], references: [id], onDelete: Restrict)
+  @@id([messageId,userId])
+  @@map("connect_reactions")
 }
