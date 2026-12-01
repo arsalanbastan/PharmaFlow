@@ -327,7 +327,8 @@ export class ChequesService {
     if (!UUID_PATTERN.test(id)) throw new BadRequestException('Invalid payment id.');
     return this.prisma.$transaction(async tx=>{
       const payment=await tx.cheque.findUnique({where:{id}});
-      if(!payment || payment.deletedAt) throw new NotFoundException('Payment not found.');
+      if(!payment) throw new NotFoundException('Payment not found.');
+      if(payment.deletedAt) return {paymentId:id,deleted:true,amount:payment.amount.toString(),allocations:[]};
       const allocations=await tx.chequeInvoiceAllocation.findMany({where:{chequeId:id},orderBy:{id:'asc'},include:{invoice:{select:{invoiceNumber:true}}}});
       return {paymentId:id,amount:payment.amount.toString(),companyId:payment.companyId,confirmationToken:this.deletionToken(payment,allocations),
         allocations:allocations.map(a=>({id:a.id,invoiceId:a.invoiceId,invoiceNumber:a.invoice.invoiceNumber,amount:a.amount.toString()}))};
