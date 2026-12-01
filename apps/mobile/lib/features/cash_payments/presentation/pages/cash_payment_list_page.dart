@@ -1,3 +1,5 @@
+import '../../../settings/presentation/providers/communication_settings_provider.dart';
+import '../../../../shared/widgets/payment_deletion_confirmation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart' show NumberFormat;
@@ -216,6 +218,12 @@ class _CashPaymentListPageState extends ConsumerState<CashPaymentListPage> {
     }
 
     try {
+      final uuid = item.payment.serverUuid;
+      if (!mounted) return;
+      if (uuid == null || uuid.trim().isEmpty) {
+        throw StateError('ابتدا پرداخت را همگام‌سازی کنید.');
+      }
+      if (!await confirmPaymentDeletion(context, ref.read(apiClientProvider), endpoint: '/cash-payments', uuid: uuid, title: 'واریزی')) return;
       await ref.read(localCashPaymentRepositoryProvider).requestDelete(id);
 
       ref.invalidate(activeCashPaymentLookupProvider);
