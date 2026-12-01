@@ -63,10 +63,17 @@ export class CashPaymentsController {
     return this.cashPaymentsService.update(id, updateCashPaymentDto);
   }
 
+  @Get(':id/deletion-impact')
+  @Roles('MANAGER')
+  @UseGuards(AuthGuard, RolesGuard)
+  deletionImpact(@Param('id') id: string) {
+    return this.cashPaymentsService.deletionImpact(id);
+  }
+
   @Delete(':id')
   @Roles('MANAGER')
   @UseGuards(AuthGuard, RolesGuard)
-  remove(@Param('id') id: string) {
-    return this.cashPaymentsService.remove(id);
+  remove(@Param('id') id: string, @Query('confirmationToken') confirmationToken?: string) {
+    return this.cashPaymentsService.remove(id, confirmationToken);
   }
 }
