@@ -1,4 +1,5 @@
-import { Body, Controller, Delete, Get, Param, ParseUUIDPipe, Post, Put, Query, UseGuards } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Header, Res, Delete, Get, Param, ParseUUIDPipe, Post, Put, Query, UseGuards } from '@nestjs/common';
+import type { Response } from 'express';
 import { AuthGuard } from '../auth/auth.guard';
 import { RolesGuard } from '../auth/roles.guard';
 import { Roles } from '../auth/roles.decorator';
@@ -9,11 +10,21 @@ import { DirectDto, GroupDto, MessageDto } from './connect.dto';
 
 @Controller('api/v1/connect')
 @UseGuards(AuthGuard, RolesGuard)
+@Header('Cache-Control', 'no-store')
 @Roles('MANAGER', 'STAFF')
 export class ConnectController {
   constructor(private readonly service: ConnectService) {}
   @Get('users') directory(@CurrentUser() actor: AuthPrincipal) { return this.service.directory(actor); }
   @Get('conversations') list(@CurrentUser() actor: AuthPrincipal) { return this.service.list(actor); }
+  @Get('changes')
+  async changes(@CurrentUser() actor: AuthPrincipal, @Query('since') since: string | undefined, @Res({ passthrough: true }) response: Response) {
+    if (since !== undefined && (typeof since !== 'string' || !/^[a-f0-9]{64}$/.test(since))) throw new BadRequestException('Invalid change token');
+    const abort = new AbortController();
+    const closed = () => abort.abort();
+    response.once('close', closed);
+    try { return await this.service.waitForChange(actor, since, abort.signal); }
+    finally { response.off('close', closed); }
+  }
   @Post('direct') direct(@CurrentUser() actor: AuthPrincipal, @Body() dto: DirectDto) { return this.service.direct(actor, dto.userId); }
   @Roles('MANAGER') @Post('groups/initialize') initialize(@CurrentUser() actor: AuthPrincipal) { return this.service.initializeGroups(actor); }
   @Roles('MANAGER') @Post('groups') create(@CurrentUser() actor: AuthPrincipal, @Body() dto: GroupDto) { return this.service.createGroup(actor, dto); }
