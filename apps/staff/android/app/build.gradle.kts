@@ -8,6 +8,10 @@ plugins {
 }
 
 
+// Firebase is optional until the Staff application is registered in the existing project.
+if (file("google-services.json").exists() || file("src/release/google-services.json").exists()) {
+    apply(plugin = "com.google.gms.google-services")
+}
 val keystoreProperties = Properties()
 val keystorePropertiesFile = rootProject.file("key.properties")
 
