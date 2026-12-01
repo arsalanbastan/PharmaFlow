@@ -40,17 +40,24 @@ export class ConnectService {
     if (!member || member.conversation.archivedAt) throw new NotFoundException('Conversation not found');
     return member;
   }
+  async heartbeat(actor: AuthPrincipal) {
+    const now = new Date();
+    await this.db.appUser.updateMany({where:{id:actor.userId,isActive:true,
+      OR:[{connectLastSeenAt:null},{connectLastSeenAt:{lt:new Date(now.getTime()-20000)}}]},
+      data:{connectLastSeenAt:now}});
+    return {ok:true};
+  }
   directory(actor: AuthPrincipal) {
     return this.db.appUser.findMany({
       where: { isActive: true, id: { not: actor.userId }, role: { in: ['MANAGER', 'STAFF'] } },
-      select: publicUser, orderBy: [{ displayName: 'asc' }, { id: 'asc' }], take: 500,
+      select: {...publicUser,connectLastSeenAt:true}, orderBy: [{ displayName: 'asc' }, { id: 'asc' }], take: 500,
     });
   }
   async list(actor: AuthPrincipal) {
     const rows = await this.db.connectConversation.findMany({
       where: { archivedAt: null, members: { some: { userId: actor.userId } } },
       select: { id: true, kind: true, title: true, systemKey: true, createdAt: true,
-        members: { select: { user: { select: publicUser }, canSend: true } },
+        members: { select: { user: { select: {...publicUser,connectLastSeenAt:true} }, canSend: true } },
         messages: { orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], take: 1,
           select: { id: true, body: true, createdAt: true, deletedAt: true, editedAt: true, senderId: true, attachment: { select: attachmentFields } } } },
       orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], take: 500,
