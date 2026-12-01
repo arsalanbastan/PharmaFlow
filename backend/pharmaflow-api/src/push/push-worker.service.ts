@@ -300,10 +300,10 @@ export class PushWorkerService implements OnModuleInit, OnModuleDestroy {
         isEnabled: true,
         revokedAt: null,
         appPackage: {
-          in: ['com.example.pharmaflow', 'com.example.pharmaflow.dev'],
+          in: chat ? ['com.example.pharmaflow', 'com.example.pharmaflow.dev', 'com.example.pharmaflow.staff'] : ['com.example.pharmaflow', 'com.example.pharmaflow.dev'],
         },
         user: {
-          role: 'MANAGER',
+          role: chat ? {in:['MANAGER','STAFF']} : 'MANAGER',
           isActive: true,
           ...(chatMessage ? {id:{not:chatMessage.senderId},connectMemberships:{some:{conversationId:chatMessage.conversationId,joinedAt:{lte:chatMessage.createdAt}}}} : {}),
         },
