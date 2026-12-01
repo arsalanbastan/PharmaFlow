@@ -39,3 +39,7 @@ export class ForwardDto {
   @IsUUID('4') id!: string;
   @IsUUID() destinationId!: string;
 }
+
+export class ReadMessagesDto {
+  @IsArray() @ArrayMaxSize(50) @ArrayUnique() @IsUUID('4', {each:true}) messageIds!: string[];
+}
