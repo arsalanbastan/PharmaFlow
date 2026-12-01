@@ -55,7 +55,12 @@ export class ConnectService {
           select: { id: true, body: true, createdAt: true, deletedAt: true, editedAt: true, senderId: true, attachment: { select: attachmentFields } } } },
       orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], take: 500,
     });
-    return rows.map(c=>({...c,messages:c.messages.map(m=>m.deletedAt?{...m,attachment:null,body:''}:m)}));
+    const counts = await this.db.connectMessage.groupBy({by:['conversationId'], where:{
+      conversationId:{in:rows.map(c=>c.id)}, conversation:{archivedAt:null,members:{some:{userId:actor.userId}}},
+      senderId:{not:actor.userId},deletedAt:null,receipts:{none:{userId:actor.userId}}
+    },_count:{_all:true}});
+    const unread = new Map(counts.map(c=>[c.conversationId,c._count._all]));
+    return rows.map(c=>({...c,unreadCount:unread.get(c.id) ?? 0,messages:c.messages.map(m=>m.deletedAt?{...m,attachment:null,body:''}:m)}));
   }
   direct(actor: AuthPrincipal, peer: string) {
     if (peer === actor.userId) throw new BadRequestException('Choose another user');
@@ -132,8 +137,30 @@ export class ConnectService {
       const rows = await tx.connectMessage.findMany({ where: { conversationId: id },
         ...(cursor ? { cursor: { id: cursor.id }, skip: 1 } : {}),
         orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], take: 50,
-        select: { ...messageFields, attachment: { select: attachmentFields } } });
-      return rows.map(m => m.deletedAt ? {...m, attachment:null, reactions:[], body:''} : m);
+        select: { ...messageFields, attachment: { select: attachmentFields }, receipts:{select:{userId:true}} } });
+      const members = await tx.connectMember.findMany({where:{conversationId:id,user:{isActive:true}},select:{userId:true}});
+      return rows.map(({receipts,...m}) => {
+        const peers=members.filter(u=>u.userId!==m.sender.id);
+        const readers=new Set(receipts.map(r=>r.userId));
+        const readCount=peers.filter(u=>readers.has(u.userId)).length;
+        return {...(m.deletedAt?{...m,attachment:null,reactions:[],body:''}:m),
+          readCount:m.sender.id===actor.userId?readCount:undefined,
+          recipientCount:m.sender.id===actor.userId?peers.length:undefined};
+      });
+    });
+  }
+  unreadCount(actor:AuthPrincipal) {
+    return this.db.connectMessage.count({where:{senderId:{not:actor.userId},deletedAt:null,
+      conversation:{archivedAt:null,members:{some:{userId:actor.userId}}},receipts:{none:{userId:actor.userId}}}})
+      .then(count=>({count}));
+  }
+  markRead(actor:AuthPrincipal,id:string,messageIds:string[]) {
+    return this.tx(async tx=>{
+      await this.membership(tx,actor,id);
+      const messages=await tx.connectMessage.findMany({where:{conversationId:id,id:{in:messageIds},senderId:{not:actor.userId},deletedAt:null},select:{id:true}});
+      const result=await tx.connectReadReceipt.createMany({data:messages.map(m=>({messageId:m.id,userId:actor.userId})),skipDuplicates:true});
+      if(result.count) await tx.connectConversation.update({where:{id},data:{revision:{increment:1}}});
+      return {count:result.count};
     });
   }
   // Bounded long polling. Return only an invalidation token, never chat content.
