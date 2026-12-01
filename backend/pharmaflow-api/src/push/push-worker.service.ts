@@ -64,6 +64,7 @@ export function notificationModeForEvent(
     return 'OFF';
   }
 
+  if (eventType === 'CONNECT_MESSAGE') return 'AUDIBLE';
   const rawMode =
     eventType === 'ORDER_CREATED'
       ? device.orderNotificationMode
@@ -273,7 +274,8 @@ export class PushWorkerService implements OnModuleInit, OnModuleDestroy {
       (outbox.eventType === 'CASH_PAYMENT_CREATED' &&
         outbox.aggregateType === 'CASH_PAYMENT');
 
-    if (!supportedEvent || outbox.targetRole !== 'MANAGER') {
+    const chat = outbox.eventType === 'CONNECT_MESSAGE' && outbox.aggregateType === 'CONNECT_MESSAGE' && outbox.targetRole === 'CONNECT_MEMBERS';
+    if (!chat && (!supportedEvent || outbox.targetRole !== 'MANAGER')) {
       await this.prisma.pushOutbox.update({
         where: {
           id: outbox.id,
@@ -288,6 +290,11 @@ export class PushWorkerService implements OnModuleInit, OnModuleDestroy {
       return;
     }
 
+    const chatMessage = chat ? await this.prisma.connectMessage.findFirst({where:{id:outbox.aggregateId,deletedAt:null,conversation:{archivedAt:null}},select:{id:true,conversationId:true,senderId:true,createdAt:true}}) : null;
+    if (chat && !chatMessage) {
+      await this.prisma.pushOutbox.update({where:{id:outbox.id},data:{status:'DROPPED',claimedAt:null,lastError:'chat-message-unavailable'}});
+      return;
+    }
     const devices = await this.prisma.pushDevice.findMany({
       where: {
         isEnabled: true,
@@ -298,6 +305,7 @@ export class PushWorkerService implements OnModuleInit, OnModuleDestroy {
         user: {
           role: 'MANAGER',
           isActive: true,
+          ...(chatMessage ? {id:{not:chatMessage.senderId},connectMemberships:{some:{conversationId:chatMessage.conversationId,joinedAt:{lte:chatMessage.createdAt}}}} : {}),
         },
       },
       select: {
@@ -316,6 +324,13 @@ export class PushWorkerService implements OnModuleInit, OnModuleDestroy {
     });
 
     for (const device of devices) {
+      if (chatMessage) {
+        const eligible = await this.prisma.connectMessage.findFirst({where:{id:chatMessage.id,deletedAt:null,receipts:{none:{userId:device.userId}},conversation:{archivedAt:null,members:{some:{userId:device.userId,joinedAt:{lte:chatMessage.createdAt},user:{isActive:true}}}}},select:{id:true}});
+        if (!eligible) {
+          await this.prisma.pushDelivery.updateMany({where:{outboxId:outbox.id,targetKey:pushTargetKey(device),status:'PENDING'},data:{status:'DEAD',lastError:'chat-recipient-ineligible'}});
+          continue;
+        }
+      }
       const targetKey = pushTargetKey(device);
 
       let delivery = await this.prisma.pushDelivery.upsert({
@@ -389,7 +404,7 @@ export class PushWorkerService implements OnModuleInit, OnModuleDestroy {
           }
         | undefined;
 
-      if (device.notificationAggregationVersion >= 1) {
+      if (!chat && device.notificationAggregationVersion >= 1) {
         const previousSentUnacknowledged =
           await this.prisma.pushDelivery.count({
             where: {
@@ -410,7 +425,7 @@ export class PushWorkerService implements OnModuleInit, OnModuleDestroy {
 
       const result = await this.sender.sendCreatedEvent(
         outbox.eventType as
-          'ORDER_CREATED' | 'CHEQUE_CREATED' | 'CASH_PAYMENT_CREATED',
+          'ORDER_CREATED' | 'CHEQUE_CREATED' | 'CASH_PAYMENT_CREATED' | 'CONNECT_MESSAGE',
         device.fcmToken,
         outbox.aggregateId,
         notificationMode,
@@ -427,6 +442,10 @@ export class PushWorkerService implements OnModuleInit, OnModuleDestroy {
       );
     }
 
+    if(chat) {
+      // Retire outstanding deliveries for removed members / revoked devices.
+      await this.prisma.pushDelivery.updateMany({where:{outboxId:outbox.id,status:'PENDING',targetKey:{notIn:devices.map(pushTargetKey)}},data:{status:'DEAD',lastError:'chat-recipient-ineligible'}});
+    }
     await this.settleOutbox(outbox.id);
   }
 
