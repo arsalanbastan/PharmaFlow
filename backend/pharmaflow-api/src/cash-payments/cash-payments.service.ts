@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  ConflictException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
@@ -307,44 +308,31 @@ export class CashPaymentsService {
   }
 
   async remove(id: string) {
-    const existing = await this.prisma.cashPayment.findFirst({
-      where: {
-        id,
-        deletedAt: null,
-      },
-    });
-
-    if (existing == null) {
-      throw new NotFoundException('Cash payment not found.');
-    }
-
     return this.prisma.$transaction(async (tx) => {
-      const previous = await tx.cashPayment.findUnique({
-        where: {
-          id,
-        },
+      await tx.$queryRaw`SELECT id FROM "cash_payments" WHERE id = ${id}::uuid FOR UPDATE`;
+      const previous = await tx.cashPayment.findUnique({ where: { id } });
+      if (previous == null) {
+        throw new NotFoundException('Cash payment not found.');
+      }
+      // A repeated offline deletion is safe and must not create another audit event.
+      if (previous.deletedAt != null) return previous;
+      const allocations = await tx.cashPaymentInvoiceAllocation.count({
+        where: { cashPaymentId: id },
       });
-
+      if (allocations > 0) {
+        throw new ConflictException({
+          code: 'ACCOUNTING_PAYMENT_PROTECTED',
+          message: 'Cash payment is allocated to invoices. Release allocations before deletion.',
+        });
+      }
       const deleted = await tx.cashPayment.update({
-        where: {
-          id,
-        },
-        data: {
-          deletedAt: new Date(),
-        },
+        where: { id },
+        data: { deletedAt: new Date() },
       });
-
-      await this.auditLog.record(
-        {
-          action: 'DELETE',
-          entityType: 'CASH_PAYMENT',
-          entityId: deleted.id,
-          before: previous,
-          after: deleted,
-        },
-        tx,
-      );
-
+      await this.auditLog.record({
+        action: 'DELETE', entityType: 'CASH_PAYMENT', entityId: deleted.id,
+        before: previous, after: deleted,
+      }, tx);
       return deleted;
     });
   }
