@@ -8,6 +8,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:share_plus/share_plus.dart';
 import 'dart:math';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 typedef _Json = Map<String, dynamic>;
 List<_Json> _rows(dynamic value) =>
     (value as List).map((e) => _Json.from(e as Map)).toList();
@@ -235,6 +236,8 @@ class _ConversationPageState extends State<_ConversationPage> {
   bool _reloadQueued = false;
   bool _loading = false, _sending = false, _failed = false;
   _Json? _pending;
+  _Json? _reply;
+  bool _actionBusy = false;
   PlatformFile? _file;
   bool _picking = false;
   bool _downloading = false;
@@ -476,6 +479,45 @@ class _ConversationPageState extends State<_ConversationPage> {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('دریافت یا اشتراک فایل ناموفق بود.')));
     } finally { if (mounted) setState(() => _downloading = false); }
   }
+  Future<void> _actions(_Json m) async {
+    if (_actionBusy || m['deletedAt'] != null) return;
+    final mine = (m['sender'] as Map)['id'] == widget.me;
+    final action = await showModalBottomSheet<String>(context:context,builder:(ctx)=>SafeArea(child:Column(mainAxisSize:MainAxisSize.min,children:[
+      Wrap(children:[for(final emoji in ['👍','❤️','😂','😮','🙏','✅']) TextButton(onPressed:()=>Navigator.pop(ctx,'emoji:$emoji'),child:Text(emoji,style:const TextStyle(fontSize:24)))]),
+      ListTile(leading:const Icon(Icons.reply),title:const Text('پاسخ'),onTap:()=>Navigator.pop(ctx,'reply')),
+      ListTile(leading:const Icon(Icons.copy),title:const Text('کپی متن'),onTap:()=>Navigator.pop(ctx,'copy')),
+      if(m['attachment']==null) ListTile(leading:const Icon(Icons.forward),title:const Text('فوروارد'),onTap:()=>Navigator.pop(ctx,'forward')),
+      ListTile(title:const Text('حذف واکنش من'),onTap:()=>Navigator.pop(ctx,'emoji:')),
+      if(mine) ListTile(leading:const Icon(Icons.edit),title:const Text('ویرایش'),onTap:()=>Navigator.pop(ctx,'edit')),
+      if(mine) ListTile(leading:const Icon(Icons.delete_outline),title:const Text('حذف برای همه'),onTap:()=>Navigator.pop(ctx,'delete')),
+    ])));
+    if (!mounted || action==null || _actionBusy) return;
+    final path = '$_path/${m['id']}';
+    setState(()=>_actionBusy=true);
+    try {
+      if(action=='reply') {
+        if(!_composerLocked) setState(()=>_reply=m);
+      } else if(action=='copy') {
+        await Clipboard.setData(ClipboardData(text:m['body'].toString()));
+      } else if(action.startsWith('emoji:')) {
+        await widget.request('PUT','$path/reaction',body:{'emoji':action.substring(6)});
+      } else if(action=='delete') {
+        final ok=await showDialog<bool>(context:context,builder:(ctx)=>AlertDialog(title:const Text('حذف پیام برای همه؟'),actions:[TextButton(onPressed:()=>Navigator.pop(ctx,false),child:const Text('انصراف')),FilledButton(onPressed:()=>Navigator.pop(ctx,true),child:const Text('حذف'))]));
+        if(ok==true && mounted) await widget.request('DELETE',path);
+      } else if(action=='edit') {
+        String body=m['body'].toString();
+        final edited=await showDialog<String>(context:context,builder:(ctx)=>AlertDialog(title:const Text('ویرایش پیام'),content:TextFormField(initialValue:body,maxLength:10000,maxLines:4,onChanged:(v)=>body=v),actions:[TextButton(onPressed:()=>Navigator.pop(ctx),child:const Text('انصراف')),FilledButton(onPressed:()=>Navigator.pop(ctx,body),child:const Text('ذخیره'))]));
+        if(edited!=null && mounted) await widget.request('PUT',path,body:{'body':edited});
+      } else if(action=='forward') {
+        final rows=_rows(await widget.request('GET','/connect/conversations'));
+        if(!mounted) return;
+        final target=await showModalBottomSheet<String>(context:context,builder:(ctx)=>SafeArea(child:ListView(children:[for(final row in rows) ListTile(title:Text(row['title']?.toString() ?? _rows(row['members']).map((v)=>v['user'] as Map).where((u)=>u['id']!=widget.me).map((u)=>u['displayName']).join('، ')),onTap:()=>Navigator.pop(ctx,row['id'].toString()))])));
+        if(target!=null && mounted) await widget.request('POST','$path/forward',body:{'id':_messageId(),'destinationId':target});
+      }
+      await _load();
+    } catch (_) { _mediaError('عملیات پیام انجام نشد.'); }
+    finally { if(mounted) setState(()=>_actionBusy=false); }
+  }
   Future<void> _send() async {
     if (_sending || _picking || _recording || _recordBusy) return;
     final body = _text.text.trim();
@@ -484,12 +526,13 @@ class _ConversationPageState extends State<_ConversationPage> {
     setState(() {
       _sending = true;
       _pending ??= {'id':_messageId(),'body':body,
+        if (_reply != null) 'replyToId':_reply!['id'],
         if (file != null) ...{'fileName':file.name,'mimeType':_mime(file),'data':base64Encode(file.bytes!)}};
     });
     try {
       await widget.request('POST', _pending!.containsKey('data') ? _filePath : _path,body:_pending);
       if (!mounted) return;
-      setState(() { _pending = null; _file = null; _text.clear(); });
+      setState(() { _pending = null; _reply = null; _file = null; _text.clear(); });
       await _load();
     } catch (_) {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('ارسال تأیید نشد؛ برای تلاش مجدد دکمه ارسال را بزنید.')));
@@ -507,11 +550,14 @@ class _ConversationPageState extends State<_ConversationPage> {
         final mine = sender['id']==widget.me;
         final colors = Theme.of(context).colorScheme;
         final date = DateTime.tryParse(m['createdAt'].toString())?.toLocal();
-        return Align(alignment:mine?Alignment.centerRight:Alignment.centerLeft,child:Container(
+        return Align(alignment:mine?Alignment.centerRight:Alignment.centerLeft,child:GestureDetector(onLongPress:()=>_actions(m),child:Container(
           margin:const EdgeInsets.symmetric(vertical:4),padding:const EdgeInsets.all(10),
           constraints:BoxConstraints(maxWidth:MediaQuery.sizeOf(context).width*.78),
           decoration:BoxDecoration(color:mine?colors.primaryContainer:colors.surfaceContainerHighest,borderRadius:BorderRadius.circular(14)),
           child:Column(crossAxisAlignment:CrossAxisAlignment.start,mainAxisSize:MainAxisSize.min,children:[
+            if(m['deletedAt']!=null) const Text('این پیام حذف شد',style:TextStyle(fontStyle:FontStyle.italic)),
+            if(m['forwarded']==true && m['deletedAt']==null) const Text('↪ فوروارد شده'),
+            if(m['replyToId']!=null && m['deletedAt']==null) Text('↪ پاسخ به پیام',style:Theme.of(context).textTheme.labelSmall),
             if (!mine) Text(sender['displayName'].toString(),style:TextStyle(color:colors.primary,fontWeight:FontWeight.bold)),
             if (m['attachment'] is Map && (m['attachment'] as Map)['mimeType'].toString().startsWith('image/'))
               if (_previews.containsKey(m['id'].toString()))
@@ -527,10 +573,13 @@ class _ConversationPageState extends State<_ConversationPage> {
                 label: Text((m['attachment'] as Map)['fileName'].toString(),maxLines:2,overflow:TextOverflow.ellipsis),
               ),
             if (m['body'].toString().isNotEmpty) SelectableText(m['body'].toString()),
+            if(m['reactions'] is List && (m['reactions'] as List).isNotEmpty) Text(_rows(m['reactions']).map((r)=>r['emoji']).join(' ')),
+            if(m['editedAt']!=null && m['deletedAt']==null) const Text('ویرایش شده',style:TextStyle(fontSize:11)),
             if (date!=null) Text(TimeOfDay.fromDateTime(date).format(context),style:Theme.of(context).textTheme.labelSmall),
           ]),
-        ));
+        )));
       })),
+      if (_reply!=null) ListTile(leading:const Icon(Icons.reply),title:Text(_reply!['body'].toString(),maxLines:1,overflow:TextOverflow.ellipsis),trailing:IconButton(onPressed:_pending!=null?null:()=>setState(()=>_reply=null),icon:const Icon(Icons.close))),
       if (_pending!=null && !_sending) const Text('پیام در انتظار تأیید ارسال'),
       if (_recording) ListTile(leading:const Icon(Icons.mic,color:Colors.red),title:const Text('در حال ضبط صدا...'),trailing:Row(mainAxisSize:MainAxisSize.min,children:[IconButton(tooltip:'لغو ضبط',onPressed:_recordBusy?null:()=>_stopVoice(discard:true),icon:const Icon(Icons.delete_outline)),IconButton(tooltip:'پایان ضبط',onPressed:_recordBusy?null:()=>_stopVoice(),icon:const Icon(Icons.stop_circle_outlined))])),
       if (_file != null) ListTile(leading:const Icon(Icons.insert_drive_file_outlined),title:Text(_file!.name,maxLines:1,overflow:TextOverflow.ellipsis),trailing:IconButton(onPressed:_sending || _pending!=null?null:()=>setState(()=>_file=null),icon:const Icon(Icons.close))),
