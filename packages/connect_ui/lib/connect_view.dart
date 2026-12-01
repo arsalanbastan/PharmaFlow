@@ -82,6 +82,39 @@ class _ConnectPageState extends State<ConnectView> {
     } catch (_) { _error(); }
   }
 
+  Future<void> _editGroup([_Json? group]) async {
+    if (!widget.manager) return;
+    try {
+      final users = _rows(await _request('GET', '/connect/users'));
+      if (!mounted) return;
+      final result = await showDialog<_Json>(
+        context: context,
+        builder: (_) => _GroupEditor(users: users, group: group, me: widget.userId),
+      );
+      if (!mounted || result == null) return;
+      await _request(group == null ? 'POST' : 'PUT',
+        group == null ? '/connect/groups' : '/connect/groups/${group['id']}', body: result);
+      await _load();
+    } catch (_) { _error(); }
+  }
+
+  Future<void> _archive(_Json group) async {
+    if (!widget.manager || group['systemKey'] != null) return;
+    final confirm = await showDialog<bool>(context: context, builder: (context) => AlertDialog(
+      title: const Text('بایگانی گروه'),
+      content: Text('گروه «${group['title']}» از فهرست اعضا خارج شود؟ پیام‌ها در سرور حفظ می‌شوند.'),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(context,false), child: const Text('انصراف')),
+        FilledButton(onPressed: () => Navigator.pop(context,true), child: const Text('بایگانی')),
+      ],
+    ));
+    if (confirm != true || !mounted) return;
+    try {
+      await _request('DELETE', '/connect/groups/${group['id']}');
+      await _load();
+    } catch (_) { _error(); }
+  }
+
   Future<void> _open(String id, String title, String me) async {
     if (!mounted) return;
     await Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => _ConversationPage(request: _request, id: id, title: title, me: me)));
@@ -110,7 +143,15 @@ class _ConnectPageState extends State<ConnectView> {
       Row(children: [
         Expanded(child: Padding(padding: const EdgeInsets.all(8),child: TextField(onChanged: (v) => setState(() => _search = v.trim()), decoration: const InputDecoration(hintText:'جستجوی گفتگوها',prefixIcon: Icon(Icons.search))))),
         IconButton(tooltip:'گفتگوی خصوصی جدید',onPressed: () => _direct(me),icon: const Icon(Icons.chat_outlined)),
-        if (widget.manager) IconButton(tooltip:'ایجاد گروه‌های پیش‌فرض',onPressed: _initialize,icon: const Icon(Icons.group_add_outlined)),
+        if (widget.manager) PopupMenuButton<String>(
+          tooltip: 'مدیریت گروه‌ها',
+          icon: const Icon(Icons.group_add_outlined),
+          onSelected: (value) { if (value == 'initial') { unawaited(_initialize()); } else { unawaited(_editGroup()); } },
+          itemBuilder: (_) => const [
+            PopupMenuItem(value:'new',child:Text('گروه جدید')),
+            PopupMenuItem(value:'initial',child:Text('ایجاد سه گروه پیش‌فرض')),
+          ],
+        ),
       ]),
       Wrap(spacing: 8, children: [
         for (final entry in {'ALL':'همه','GROUP':'گروه‌ها','DIRECT':'خصوصی'}.entries)
@@ -123,6 +164,14 @@ class _ConnectPageState extends State<ConnectView> {
           leading: CircleAvatar(child: Icon(row['kind']=='GROUP'?Icons.groups_outlined:Icons.person_outline)),
           title: Text(_title(row,me)),
           subtitle: Text(_rows(row['messages']).isEmpty?'هنوز پیامی ارسال نشده':_rows(row['messages']).first['body'].toString(),maxLines:1,overflow:TextOverflow.ellipsis),
+          trailing: widget.manager && row['kind'] == 'GROUP' ? PopupMenuButton<String>(
+            tooltip: 'تنظیمات گروه',
+            onSelected: (value) { if (value == 'edit') { unawaited(_editGroup(row)); } else { unawaited(_archive(row)); } },
+            itemBuilder: (_) => [
+              const PopupMenuItem(value:'edit',child:Text('ویرایش نام و اعضا')),
+              if (row['systemKey'] == null) const PopupMenuItem(value:'archive',child:Text('بایگانی گروه')),
+            ],
+          ) : null,
           onTap: () => _open(row['id'].toString(),_title(row,me),me),
         ),
       ]))),
@@ -205,5 +254,56 @@ class _ConversationPageState extends State<_ConversationPage> {
         IconButton(tooltip:'ارسال',onPressed:_sending?null:_send,icon:const Icon(Icons.send)),
       ])),
     ])),
+  ));
+}
+
+
+class _GroupEditor extends StatefulWidget {
+  const _GroupEditor({required this.users,required this.group,required this.me});
+  final List<_Json> users;
+  final _Json? group;
+  final String me;
+  @override
+  State<_GroupEditor> createState() => _GroupEditorState();
+}
+
+class _GroupEditorState extends State<_GroupEditor> {
+  late final TextEditingController _title;
+  final Map<String,bool> _members = {};
+  @override
+  void initState() {
+    super.initState();
+    _title = TextEditingController(text: widget.group?['title']?.toString() ?? '');
+    if (widget.group != null) {
+      final available = widget.users.map((u) => u['id'].toString()).toSet();
+      for (final m in _rows(widget.group!['members'])) {
+        final id = (m['user'] as Map)['id'].toString();
+        if (available.contains(id)) _members[id] = m['canSend'] == true;
+      }
+    }
+  }
+  @override
+  void dispose() { _title.dispose(); super.dispose(); }
+  @override
+  Widget build(BuildContext context) => Directionality(textDirection:TextDirection.rtl,child:AlertDialog(
+    title: Text(widget.group == null ? 'گروه جدید' : 'تنظیمات گروه'),
+    content: SizedBox(width: 440,child: SingleChildScrollView(child:Column(mainAxisSize:MainAxisSize.min,children:[
+      TextField(controller:_title,maxLength:120,decoration:const InputDecoration(labelText:'نام گروه'),onChanged: (_) => setState((){})),
+      const Text('اعضا و اجازه ارسال پیام'),
+      const ListTile(leading:Icon(Icons.admin_panel_settings),title:Text('شما (مدیر)'),subtitle:Text('عضویت و ارسال پیام فعال')),
+      for (final u in widget.users) ...[
+        CheckboxListTile(
+          title:Text(u['displayName'].toString()),
+          value:_members.containsKey(u['id'].toString()),
+          onChanged:(v)=>setState((){ final id=u['id'].toString(); if(v==true){_members[id]=true;}else{_members.remove(id);} }),
+        ),
+        if (_members.containsKey(u['id'].toString()))
+          SwitchListTile(title:const Text('اجازه ارسال پیام'),value:_members[u['id'].toString()]!,onChanged:(v)=>setState(()=>_members[u['id'].toString()]=v)),
+      ],
+    ]))),
+    actions:[
+      TextButton(onPressed:()=>Navigator.pop(context),child:const Text('انصراف')),
+      FilledButton(onPressed:_title.text.trim().isEmpty?null:()=>Navigator.pop(context,{'title':_title.text.trim(),'members':_members.entries.map((e)=>{'userId':e.key,'canSend':e.value}).toList()}),child:const Text('ذخیره')),
+    ],
   ));
 }
