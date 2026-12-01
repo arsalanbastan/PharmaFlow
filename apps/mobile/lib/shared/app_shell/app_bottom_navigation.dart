@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 
-enum AppShellDestination { home, orders, accounting, reports, menu }
+enum AppShellDestination { home, orders, accounting, conversations, menu }
 
 class AppBottomNavigation extends StatelessWidget {
   const AppBottomNavigation({
@@ -46,9 +46,9 @@ class AppBottomNavigation extends StatelessWidget {
               label: 'حسابداری',
             ),
             NavigationDestination(
-              icon: Icon(Icons.bar_chart_outlined),
-              selectedIcon: Icon(Icons.bar_chart),
-              label: 'گزارشات',
+              icon: Icon(Icons.chat_bubble_outline),
+              selectedIcon: Icon(Icons.chat_bubble),
+              label: 'گفتگوها',
             ),
             NavigationDestination(
               icon: Icon(Icons.menu_outlined),
