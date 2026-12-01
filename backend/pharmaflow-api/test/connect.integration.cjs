@@ -3,7 +3,12 @@ const { randomUUID } = require('node:crypto');
 const { PrismaClient } = require('@prisma/client');
 const { ConnectService } = require('../dist/src/connect/connect.service');
 const db = new PrismaClient();
-const svc = new ConnectService(db);
+const objects = new Map();
+const storage = {
+  async put(key, bytes) { objects.set(key, Buffer.from(bytes)); },
+  async get(key, size) { const bytes = objects.get(key); assert.equal(bytes.length,size); return bytes; },
+};
+const svc = new ConnectService(db, storage);
 async function run() {
   const actors = [];
   for (const role of ['MANAGER','STAFF','STAFF']) {
@@ -46,6 +51,16 @@ async function run() {
   assert.equal(older.length,3);
   assert.equal(new Set([...first,...older].map(m=>m.id)).size,53);
   await assert.rejects(()=>svc.messages(b,group.id,dto.id),e=>e.getStatus()===404);
+  const file = { id:randomUUID(), body:'', fileName:'test.pdf', mimeType:'application/pdf', data:Buffer.from('test attachment').toString('base64') };
+  await svc.sendFile(a,direct.id,file);
+  await svc.sendFile(a,direct.id,file);
+  assert.equal(objects.size,1);
+  assert.equal((await svc.messages(b,direct.id)).filter(m=>m.id===file.id).length,1);
+  assert.equal((await svc.downloadFile(b,direct.id,file.id)).data,file.data);
+  await assert.rejects(()=>svc.downloadFile(manager,direct.id,file.id),e=>e.getStatus()===404);
+  await assert.rejects(()=>svc.downloadFile(b,group.id,file.id),e=>e.getStatus()===404);
+  await assert.rejects(()=>svc.sendFile(a,direct.id,{...file,data:Buffer.from('changed').toString('base64')}),e=>e.getStatus()===409);
+  await assert.rejects(()=>svc.sendFile(a,direct.id,{...file,id:randomUUID(),data:'invalid!'}),e=>e.getStatus()===400);
   await svc.archiveGroup(manager,group.id);
   await assert.rejects(()=>svc.messages(b,group.id),e=>e.getStatus()===404);
   console.log('CONNECT_INTEGRATION=PASS');
