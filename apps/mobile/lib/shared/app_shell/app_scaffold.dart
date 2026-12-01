@@ -41,9 +41,9 @@ class AppScaffold extends StatelessWidget {
                 if (currentDestination != AppShellDestination.accounting) {
                   context.go('/accounting');
                 }
-              case AppShellDestination.reports:
-                if (currentDestination != AppShellDestination.reports) {
-                  context.go('/reports');
+              case AppShellDestination.conversations:
+                if (currentDestination != AppShellDestination.conversations) {
+                  context.go('/connect');
                 }
 
               case AppShellDestination.menu:
