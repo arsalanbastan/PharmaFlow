@@ -62,11 +62,18 @@ export class ChequesController {
     return this.chequesService.update(id, updateChequeDto);
   }
 
+  @Get(':uuid/deletion-impact')
+  @Roles('MANAGER')
+  @UseGuards(AuthGuard, RolesGuard)
+  deletionImpact(@Param('uuid') uuid: string) {
+    return this.chequesService.deletionImpact(uuid);
+  }
+
   @Delete(':uuid')
   @HttpCode(HttpStatus.NO_CONTENT)
   @Roles('MANAGER')
   @UseGuards(AuthGuard, RolesGuard)
-  remove(@Param('uuid') uuid: string) {
-    return this.chequesService.remove(uuid);
+  remove(@Param('uuid') uuid: string, @Query('confirmationToken') confirmationToken?: string) {
+    return this.chequesService.remove(uuid, confirmationToken);
   }
 }
