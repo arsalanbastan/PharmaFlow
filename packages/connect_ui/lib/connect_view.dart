@@ -30,6 +30,7 @@ class _ConnectPageState extends State<ConnectView> {
   String _search = '';
   String _filter = 'ALL';
   bool _busy = false;
+  bool _reloadQueued = false;
   bool _failed = false;
   String? _changeToken;
   final _changes = StreamController<void>.broadcast();
@@ -55,6 +56,11 @@ class _ConnectPageState extends State<ConnectView> {
           query: _changeToken == null ? null : {'since': _changeToken!}) as Map);
         if (!mounted) return;
         final token = result['token'] as String;
+        if (token == _changeToken && !_failed) {
+          // Prevent a tight loop if a proxy returns immediately.
+          await Future<void>.delayed(const Duration(milliseconds: 300));
+        }
+        if (!mounted) return;
         if (token != _changeToken || _failed) {
           _changeToken = token;
           await _load();
@@ -70,7 +76,8 @@ class _ConnectPageState extends State<ConnectView> {
   }
 
   Future<void> _load() async {
-    if (!mounted || _busy) return;
+    if (!mounted) return;
+    if (_busy) { _reloadQueued = true; return; }
     _busy = true;
     try {
       final rows = _rows(await _request('GET', '/connect/conversations'));
@@ -79,7 +86,10 @@ class _ConnectPageState extends State<ConnectView> {
       setState(() { _items = rows; _failed = false; });
     } catch (_) {
       if (mounted) setState(() { _failed = true; _items = []; });
-    } finally { _busy = false; }
+    } finally {
+      _busy = false;
+      if (_reloadQueued && mounted) { _reloadQueued = false; unawaited(_load()); }
+    }
   }
 
   String _lastDate(_Json row) {
@@ -215,6 +225,7 @@ class _ConversationPageState extends State<_ConversationPage> {
   List<_Json> _messages = [];
   StreamSubscription<void>? _subscription;
   bool _hasOlder = true;
+  bool _reloadQueued = false;
   bool _loading = false, _sending = false, _failed = false;
   _Json? _pending;
   String get _path => '/connect/conversations/${widget.id}/messages';
@@ -227,7 +238,8 @@ class _ConversationPageState extends State<_ConversationPage> {
   @override
   void dispose() { unawaited(_subscription?.cancel()); _text.dispose(); super.dispose(); }
   Future<void> _load() async {
-    if (!mounted || _loading) return;
+    if (!mounted) return;
+    if (_loading) { _reloadQueued = true; return; }
     _loading = true;
     try {
       final rows = _rows(await widget.request('GET', _path));
@@ -247,8 +259,14 @@ class _ConversationPageState extends State<_ConversationPage> {
         _failed = false;
       });
     } catch (_) {
-      if (mounted) setState(() { _messages = []; _failed = true; });
-    } finally { _loading = false; }
+      if (mounted) setState(() { _messages = []; _hasOlder = true; _failed = true; });
+    } finally { _finishLoad(); }
+  }
+  void _finishLoad() {
+    _loading = false;
+    if (!mounted) return;
+    setState(() {});
+    if (_reloadQueued) { _reloadQueued = false; unawaited(_load()); }
   }
   Future<void> _older() async {
     if (_loading || !_hasOlder || _messages.isEmpty) return;
@@ -263,7 +281,7 @@ class _ConversationPageState extends State<_ConversationPage> {
       });
     } catch (_) {
       if (mounted) setState(() { _messages = []; _failed = true; });
-    } finally { if (mounted) setState(() => _loading = false); }
+    } finally { _finishLoad(); }
   }
   Future<void> _send() async {
     if (_sending) return;
