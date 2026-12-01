@@ -1,4 +1,7 @@
 import 'dart:async';
+import 'dart:convert';
+import 'package:http/http.dart' as http;
+import 'package:connect_ui/connect_status.dart';
 
 import 'package:display_settings_ui/text_size_settings.dart';
 import 'package:flutter/foundation.dart';
@@ -226,6 +229,18 @@ class _StaffHomePageState extends State<StaffHomePage> {
   final _dashboardKey = GlobalKey<StaffOrdersDashboardState>();
   final _salesPageKey = GlobalKey<StaffSalesPageState>();
   final _updateRunner = StaffUpdateRunner();
+  final _connectClient = http.Client();
+  Future<dynamic> _connectStatus(String method,String path,{Object? body,Map<String,String>? query}) async {
+    final session=await StaffAuthTokenStorage().load();
+    if(session==null || session.user.userId!=widget.user.userId) throw StateError('Invalid session');
+    const base=String.fromEnvironment('PHARMAFLOW_API_BASE_URL',defaultValue:'https://naughty-haslett-zvtszb2yr.liara.run/api/v1');
+    final req=http.Request(method,Uri.parse('$base$path').replace(queryParameters:query));
+    req.headers.addAll({'Authorization':'Bearer ${session.token}','Content-Type':'application/json'});
+    if(body!=null) req.body=jsonEncode(body);
+    final res=await _connectClient.send(req).then(http.Response.fromStream).timeout(const Duration(seconds:15));
+    if(res.statusCode<200 || res.statusCode>=300) throw StateError('Request failed');
+    return jsonDecode(utf8.decode(res.bodyBytes));
+  }
 
   bool _checking = false;
   bool _downloading = false;
@@ -246,6 +261,7 @@ class _StaffHomePageState extends State<StaffHomePage> {
 
   @override
   void dispose() {
+    _connectClient.close();
     _updateRunner.close();
     super.dispose();
   }
@@ -496,10 +512,8 @@ class _StaffHomePageState extends State<StaffHomePage> {
                       ],
                     ),
                   ),
-                _StaffBottomMenu(
-                  selectedIndex: _selectedIndex,
-                  onSelect: _selectPage,
-                ),
+                ConnectStatus(key:ValueKey(widget.user.userId),request:_connectStatus,
+                  builder:(context,count)=>_StaffBottomMenu(selectedIndex:_selectedIndex,onSelect:_selectPage,unreadCount:count)),
               ],
             ),
           ),
@@ -510,7 +524,8 @@ class _StaffHomePageState extends State<StaffHomePage> {
 }
 
 class _StaffBottomMenu extends StatelessWidget {
-  const _StaffBottomMenu({required this.selectedIndex, required this.onSelect});
+  const _StaffBottomMenu({required this.selectedIndex, required this.onSelect, this.unreadCount=0});
+  final int unreadCount;
 
   final int selectedIndex;
   final ValueChanged<int> onSelect;
@@ -555,7 +570,7 @@ class _StaffBottomMenu extends StatelessWidget {
               selected: selectedIndex == 3,
               onTap: () => onSelect(3),
             ),
-            _StaffMenuButton(icon: Icons.chat_bubble_outline, selectedIcon: Icons.chat_bubble, label: 'گفتگوها', selected: selectedIndex == 4, onTap: () => onSelect(4)),
+            _StaffMenuButton(icon: Icons.chat_bubble_outline, selectedIcon: Icons.chat_bubble, label: 'گفتگوها', unreadCount:unreadCount, selected: selectedIndex == 4, onTap: () => onSelect(4)),
           ],
         ),
       ),
@@ -570,7 +585,9 @@ class _StaffMenuButton extends StatelessWidget {
     required this.label,
     required this.selected,
     required this.onTap,
+    this.unreadCount=0,
   });
+  final int unreadCount;
 
   final IconData icon;
   final IconData selectedIcon;
@@ -598,7 +615,7 @@ class _StaffMenuButton extends StatelessWidget {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Icon(
+              Badge(isLabelVisible:unreadCount>0,label:Text(unreadCount>99?'99+':'$unreadCount'),child:Icon(
                 selected ? selectedIcon : icon,
                 size: 23,
                 color: onTap == null
@@ -606,7 +623,7 @@ class _StaffMenuButton extends StatelessWidget {
                     : selected
                     ? colors.primary
                     : colors.onSurfaceVariant,
-              ),
+              )),
               const SizedBox(height: 3),
               Text(
                 label,
