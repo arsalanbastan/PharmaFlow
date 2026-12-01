@@ -6,7 +6,7 @@ import { Roles } from '../auth/roles.decorator';
 import { CurrentUser } from '../auth/current-user.decorator';
 import type { AuthPrincipal } from '../auth/auth.types';
 import { ConnectService } from './connect.service';
-import { DirectDto, GroupDto, MessageDto } from './connect.dto';
+import { DirectDto, FileMessageDto, GroupDto, MessageDto } from './connect.dto';
 
 @Controller('api/v1/connect')
 @UseGuards(AuthGuard, RolesGuard)
@@ -30,5 +30,9 @@ export class ConnectController {
   @Roles('MANAGER') @Header('Cache-Control', 'no-store') @Put('groups/:id') update(@CurrentUser() actor: AuthPrincipal, @Param('id', ParseUUIDPipe) id: string, @Body() dto: GroupDto) { return this.service.updateGroup(actor, id, dto); }
   @Roles('MANAGER') @Header('Cache-Control', 'no-store') @Delete('groups/:id') archive(@CurrentUser() actor: AuthPrincipal, @Param('id', ParseUUIDPipe) id: string) { return this.service.archiveGroup(actor, id); }
   @Header('Cache-Control', 'no-store') @Get('conversations/:id/messages') messages(@CurrentUser() actor: AuthPrincipal, @Param('id', ParseUUIDPipe) id: string, @Query('before', new ParseUUIDPipe({ optional: true })) before?: string) { return this.service.messages(actor, id, before); }
+  @Header('Cache-Control', 'no-store') @Post('conversations/:id/files')
+  sendFile(@CurrentUser() actor: AuthPrincipal, @Param('id', ParseUUIDPipe) id: string, @Body() dto: FileMessageDto) { return this.service.sendFile(actor, id, dto); }
+  @Header('Cache-Control', 'no-store') @Get('conversations/:id/files/:messageId')
+  downloadFile(@CurrentUser() actor: AuthPrincipal, @Param('id', ParseUUIDPipe) id: string, @Param('messageId', ParseUUIDPipe) messageId: string) { return this.service.downloadFile(actor, id, messageId); }
   @Header('Cache-Control', 'no-store') @Post('conversations/:id/messages') send(@CurrentUser() actor: AuthPrincipal, @Param('id', ParseUUIDPipe) id: string, @Body() dto: MessageDto) { return this.service.send(actor, id, dto); }
 }
