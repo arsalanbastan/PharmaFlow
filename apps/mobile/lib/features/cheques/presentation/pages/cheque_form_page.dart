@@ -638,7 +638,7 @@ class _ChequeFormPageState extends State<ChequeFormPage> {
         updatedAt: now,
       );
 
-      int? attachmentChequeId;
+      final int attachmentChequeId;
 
       if (isCreating) {
         final insertedChequeId = await _chequeRepository.insert(cheque);
@@ -661,12 +661,6 @@ class _ChequeFormPageState extends State<ChequeFormPage> {
 
       if (_pendingAttachmentDrafts.isNotEmpty) {
         final chequeId = attachmentChequeId;
-
-        if (chequeId == null) {
-          throw StateError(
-            'Cheque local id is missing before attachment persist.',
-          );
-        }
 
         for (final draft in _pendingAttachmentDrafts) {
           await draft.persist(chequeId);
