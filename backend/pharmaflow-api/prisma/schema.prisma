@@ -923,3 +923,36 @@ model ConnectReadReceipt {
   @@index([userId,messageId])
   @@map("connect_read_receipts")
 }
+
+model ConnectTask {
+  id String @id @db.Uuid
+  creatorId String @db.Uuid
+  title String
+  description String
+  dueAt DateTime
+  priority String
+  completionMode String
+  requiresApproval Boolean
+  reminderMinutes Int?
+  requestHash String @db.VarChar(64)
+  createdAt DateTime @default(now())
+  canceledAt DateTime?
+  approvedAt DateTime?
+  approvedById String? @db.Uuid
+  assignments ConnectTaskAssignment[]
+  @@index([dueAt])
+  @@index([creatorId,createdAt])
+  @@map("connect_tasks")
+}
+
+model ConnectTaskAssignment {
+  taskId String @db.Uuid
+  userId String @db.Uuid
+  displayName String
+  completedAt DateTime?
+  completionNote String?
+  task ConnectTask @relation(fields:[taskId],references:[id],onDelete:Restrict)
+  @@id([taskId,userId])
+  @@index([userId,completedAt])
+  @@map("connect_task_assignments")
+}
