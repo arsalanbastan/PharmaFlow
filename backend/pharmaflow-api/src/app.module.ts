@@ -1,3 +1,4 @@
+import { ConnectModule } from './connect/connect.module';
 import { PriceIncreasesModule } from './price-increases/price-increases.module';
 import { Module } from '@nestjs/common';
 import { AppController } from './app.controller';
@@ -25,6 +26,7 @@ import { StaffSettingsModule } from './staff-settings/staff-settings.module';
 @Module({
   imports: [
     PrismaModule,
+    ConnectModule,
     PriceIncreasesModule,
     HealthModule,
     CompaniesModule,
