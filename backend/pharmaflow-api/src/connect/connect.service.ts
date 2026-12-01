@@ -1,12 +1,14 @@
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { ConnectStorageService } from './connect-storage.service';
 import { createHash } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../database/prisma/prisma.service';
 import type { AuthPrincipal } from '../auth/auth.types';
-import { GroupDto, MessageDto } from './connect.dto';
+import { FileMessageDto, GroupDto, MessageDto } from './connect.dto';
 
 const publicUser = { id: true, displayName: true, role: true } as const;
+const attachmentFields = { fileName: true, fileSize: true, mimeType: true } as const;
 const defaults = [
   ['GENERAL', 'گفتگوی عمومی داروخانه'],
   ['PRICE_INCREASES', 'افزایش قیمت‌ها'],
@@ -15,7 +17,7 @@ const defaults = [
 
 @Injectable()
 export class ConnectService {
-  constructor(private readonly db: PrismaService) {}
+  constructor(private readonly db: PrismaService, private readonly storage: ConnectStorageService) {}
   private manager(actor: AuthPrincipal) {
     if (actor.role !== 'MANAGER') throw new ForbiddenException();
   }
@@ -49,7 +51,7 @@ export class ConnectService {
       select: { id: true, kind: true, title: true, systemKey: true, createdAt: true,
         members: { select: { user: { select: publicUser }, canSend: true } },
         messages: { orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], take: 1,
-          select: { id: true, body: true, createdAt: true, senderId: true } } },
+          select: { id: true, body: true, createdAt: true, senderId: true, attachment: { select: attachmentFields } } } },
       orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], take: 500,
     });
   }
@@ -128,7 +130,7 @@ export class ConnectService {
       return tx.connectMessage.findMany({ where: { conversationId: id },
         ...(cursor ? { cursor: { id: cursor.id }, skip: 1 } : {}),
         orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], take: 50,
-        select: { id: true, body: true, createdAt: true, sender: { select: publicUser } } });
+        select: { id: true, body: true, createdAt: true, attachment: { select: attachmentFields }, sender: { select: publicUser } } });
     });
   }
   // Bounded long polling. Return only an invalidation token, never chat content.
@@ -147,6 +149,48 @@ export class ConnectService {
       await delay(1000, undefined, { signal }).catch(e => { if (!signal?.aborted) throw e; });
     }
   }
+  async sendFile(actor: AuthPrincipal, id: string, dto: FileMessageDto) {
+    const fileName = dto.fileName.trim().replace(/[\\/\x00-\x1f\x7f]/g, '_');
+    if (!fileName || !/^[A-Za-z0-9+/]+={0,2}$/.test(dto.data)) throw new BadRequestException('Invalid file');
+    const bytes = Buffer.from(dto.data, 'base64');
+    if (!bytes.length || bytes.length > 5242880 || bytes.toString('base64') !== dto.data) throw new BadRequestException('Invalid file size or encoding');
+    const body = dto.body.trim();
+    const mimeType = dto.mimeType.toLowerCase();
+    const hash = createHash('sha256').update(bytes).digest('hex');
+    // Content-addressed within a random message identifier; retries cannot overwrite a different file.
+    const storageKey = ['connect', id, dto.id, hash].join('/');
+    const check = async (tx: Prisma.TransactionClient) => {
+      const member = await this.membership(tx, actor, id);
+      if (!member.canSend) throw new ForbiddenException('Sending disabled');
+      const existing = await tx.connectMessage.findUnique({ where: { id: dto.id }, include: { attachment: true } });
+      if (existing && (existing.senderId !== actor.userId || existing.conversationId !== id ||
+        existing.body !== body || existing.attachment?.storageKey !== storageKey ||
+        existing.attachment?.fileName !== fileName || existing.attachment?.mimeType !== mimeType)) {
+        throw new ConflictException('Message identifier conflict');
+      }
+      return existing;
+    };
+    const existing = await this.tx(check);
+    if (existing) return { id: existing.id };
+    await this.storage.put(storageKey, bytes);
+    return this.tx(async tx => {
+      const replay = await check(tx);
+      if (replay) return { id: replay.id };
+      return tx.connectMessage.create({ data: { id: dto.id, conversationId: id, senderId: actor.userId, body,
+        attachment: { create: { fileName, fileSize: bytes.length, mimeType, storageKey } } }, select: { id: true } });
+    });
+  }
+  async downloadFile(actor: AuthPrincipal, id: string, messageId: string) {
+    const attachment = await this.tx(async tx => {
+      await this.membership(tx, actor, id);
+      const item = await tx.connectAttachment.findFirst({ where: { messageId, message: { conversationId: id } } });
+      if (!item) throw new NotFoundException('File not found');
+      return item;
+    });
+    const bytes = await this.storage.get(attachment.storageKey, attachment.fileSize);
+    await this.tx(tx => this.membership(tx, actor, id));
+    return { fileName: attachment.fileName, mimeType: attachment.mimeType, data: bytes.toString('base64') };
+  }
   send(actor: AuthPrincipal, id: string, dto: MessageDto) {
     const body = dto.body.trim();
     if (!body) throw new BadRequestException('Empty message');
@@ -155,7 +199,7 @@ export class ConnectService {
       if (!member.canSend) throw new ForbiddenException('Sending disabled');
       const existing = await tx.connectMessage.findUnique({ where: { id: dto.id } });
       if (existing) {
-        if (existing.senderId !== actor.userId || existing.conversationId !== id || existing.body !== body) throw new ConflictException('Message identifier conflict');
+        if (await tx.connectAttachment.findUnique({ where: { messageId: dto.id } }) || existing.senderId !== actor.userId || existing.conversationId !== id || existing.body !== body) throw new ConflictException('Message identifier conflict');
         return existing;
       }
       return tx.connectMessage.create({ data: { id: dto.id, conversationId: id, senderId: actor.userId, body } });
