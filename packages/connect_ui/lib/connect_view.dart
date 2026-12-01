@@ -1,4 +1,7 @@
 import 'dart:async';
+import 'dart:convert';
+import 'package:file_picker/file_picker.dart';
+import 'package:share_plus/share_plus.dart';
 import 'dart:math';
 import 'package:flutter/material.dart';
 typedef _Json = Map<String, dynamic>;
@@ -195,7 +198,7 @@ class _ConnectPageState extends State<ConnectView> {
         for (final row in visible) ListTile(
           leading: CircleAvatar(child: Icon(row['kind']=='GROUP'?Icons.groups_outlined:Icons.person_outline)),
           title: Text(_title(row,me)),
-          subtitle: Text(_rows(row['messages']).isEmpty?'هنوز پیامی ارسال نشده':_rows(row['messages']).first['body'].toString(),maxLines:1,overflow:TextOverflow.ellipsis),
+          subtitle: Text(_rows(row['messages']).isEmpty?'هنوز پیامی ارسال نشده':(_rows(row['messages']).first['body'].toString().isNotEmpty ? _rows(row['messages']).first['body'].toString() : '📎 فایل پیوست'),maxLines:1,overflow:TextOverflow.ellipsis),
           trailing: widget.manager && row['kind'] == 'GROUP' ? PopupMenuButton<String>(
             tooltip: 'تنظیمات گروه',
             onSelected: (value) { if (value == 'edit') { unawaited(_editGroup(row)); } else { unawaited(_archive(row)); } },
@@ -228,6 +231,10 @@ class _ConversationPageState extends State<_ConversationPage> {
   bool _reloadQueued = false;
   bool _loading = false, _sending = false, _failed = false;
   _Json? _pending;
+  PlatformFile? _file;
+  bool _picking = false;
+  bool _downloading = false;
+  String get _filePath => '/connect/conversations/${widget.id}/files';
   String get _path => '/connect/conversations/${widget.id}/messages';
   @override
   void initState() {
@@ -283,15 +290,61 @@ class _ConversationPageState extends State<_ConversationPage> {
       if (mounted) setState(() { _messages = []; _failed = true; });
     } finally { _finishLoad(); }
   }
-  Future<void> _send() async {
-    if (_sending) return;
-    final body = _text.text.trim();
-    if (_pending == null && body.isEmpty) return;
-    setState(() { _sending = true; _pending ??= {'id':_messageId(),'body':body}; });
+  Future<void> _pickFile() async {
+    if (_picking || _sending || _pending != null) return;
+    setState(() => _picking = true);
     try {
-      await widget.request('POST', _path,body:_pending);
+      final result = await FilePicker.platform.pickFiles(type: FileType.any, withData: true);
+      if (!mounted || result == null) return;
+      final file = result.files.single;
+      if (file.bytes == null || file.size < 1 || file.size > 5242880 || file.bytes!.length != file.size || file.name.length > 200) {
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('حداکثر حجم فایل ۵ مگابایت است.')));
+        return;
+      }
+      setState(() => _file = file);
+    } catch (_) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('انتخاب فایل ناموفق بود.')));
+    } finally { if (mounted) setState(() => _picking = false); }
+  }
+  String _mime(PlatformFile file) => const {
+    'jpg':'image/jpeg','jpeg':'image/jpeg','png':'image/png','webp':'image/webp',
+    'pdf':'application/pdf','mp4':'video/mp4','mp3':'audio/mpeg','m4a':'audio/mp4',
+    'ogg':'audio/ogg','wav':'audio/wav','txt':'text/plain',
+  }[(file.extension ?? '').toLowerCase()] ?? 'application/octet-stream';
+
+  Future<void> _download(_Json message) async {
+    if (_downloading) return;
+    setState(() => _downloading = true);
+    try {
+      final result = _Json.from(await widget.request('GET', '$_filePath/${message['id']}') as Map);
+      final bytes = base64Decode(result['data'] as String);
+      if (bytes.length > 5242880 || bytes.length != (message['attachment'] as Map)['fileSize']) throw StateError('Invalid file size');
       if (!mounted) return;
-      setState(() { _pending = null; _text.clear(); });
+      final fileName = result['fileName'].toString();
+      final box = context.findRenderObject() as RenderBox?;
+      await SharePlus.instance.share(ShareParams(
+        files: [XFile.fromData(bytes, mimeType: 'application/octet-stream', name: fileName)],
+        fileNameOverrides: [fileName],
+        sharePositionOrigin: box == null ? null : box.localToGlobal(Offset.zero) & box.size,
+      ));
+    } catch (_) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('دریافت یا اشتراک فایل ناموفق بود.')));
+    } finally { if (mounted) setState(() => _downloading = false); }
+  }
+  Future<void> _send() async {
+    if (_sending || _picking) return;
+    final body = _text.text.trim();
+    if (_pending == null && body.isEmpty && _file == null) return;
+    final file = _file;
+    setState(() {
+      _sending = true;
+      _pending ??= {'id':_messageId(),'body':body,
+        if (file != null) ...{'fileName':file.name,'mimeType':_mime(file),'data':base64Encode(file.bytes!)}};
+    });
+    try {
+      await widget.request('POST', _pending!.containsKey('data') ? _filePath : _path,body:_pending);
+      if (!mounted) return;
+      setState(() { _pending = null; _file = null; _text.clear(); });
       await _load();
     } catch (_) {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('ارسال تأیید نشد؛ برای تلاش مجدد دکمه ارسال را بزنید.')));
@@ -315,15 +368,23 @@ class _ConversationPageState extends State<_ConversationPage> {
           decoration:BoxDecoration(color:mine?colors.primaryContainer:colors.surfaceContainerHighest,borderRadius:BorderRadius.circular(14)),
           child:Column(crossAxisAlignment:CrossAxisAlignment.start,mainAxisSize:MainAxisSize.min,children:[
             if (!mine) Text(sender['displayName'].toString(),style:TextStyle(color:colors.primary,fontWeight:FontWeight.bold)),
-            SelectableText(m['body'].toString()),
+            if (m['attachment'] is Map)
+              TextButton.icon(
+                onPressed: _downloading ? null : () => _download(m),
+                icon: const Icon(Icons.download_outlined),
+                label: Text((m['attachment'] as Map)['fileName'].toString(),maxLines:2,overflow:TextOverflow.ellipsis),
+              ),
+            if (m['body'].toString().isNotEmpty) SelectableText(m['body'].toString()),
             if (date!=null) Text(TimeOfDay.fromDateTime(date).format(context),style:Theme.of(context).textTheme.labelSmall),
           ]),
         ));
       })),
       if (_pending!=null && !_sending) const Text('پیام در انتظار تأیید ارسال'),
+      if (_file != null) ListTile(leading:const Icon(Icons.insert_drive_file_outlined),title:Text(_file!.name,maxLines:1,overflow:TextOverflow.ellipsis),trailing:IconButton(onPressed:_sending || _pending!=null?null:()=>setState(()=>_file=null),icon:const Icon(Icons.close))),
       Padding(padding:const EdgeInsets.all(8),child:Row(children:[
+        IconButton(tooltip:'پیوست فایل',onPressed:_sending || _pending!=null || _picking?null:_pickFile,icon:const Icon(Icons.attach_file)),
         Expanded(child:TextField(controller:_text,enabled:!_sending && _pending==null,minLines:1,maxLines:4,maxLength:10000,decoration:const InputDecoration(hintText:'پیام خود را بنویسید...',counterText:''))),
-        IconButton(tooltip:'ارسال',onPressed:_sending?null:_send,icon:const Icon(Icons.send)),
+        IconButton(tooltip:'ارسال',onPressed:_sending || _picking?null:_send,icon:const Icon(Icons.send)),
       ])),
     ])),
   ));
