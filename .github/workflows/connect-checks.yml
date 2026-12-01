@@ -41,6 +41,7 @@ jobs:
       - run: node test/accounting-existing-payments.integration.cjs
       - run: node test/price-increases.integration.cjs
       - run: node test/connect.integration.cjs
+      - run: node test/connect-tasks.integration.cjs
   manager:
     runs-on: ubuntu-latest
     defaults:
