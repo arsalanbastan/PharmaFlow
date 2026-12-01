@@ -1,4 +1,6 @@
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { createHash } from 'node:crypto';
+import { setTimeout as delay } from 'node:timers/promises';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../database/prisma/prisma.service';
 import type { AuthPrincipal } from '../auth/auth.types';
@@ -128,6 +130,22 @@ export class ConnectService {
         orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], take: 50,
         select: { id: true, body: true, createdAt: true, sender: { select: publicUser } } });
     });
+  }
+  // Bounded long polling. Return only an invalidation token, never chat content.
+  // Every subsequent message fetch goes through the normal membership guard.
+  async waitForChange(actor: AuthPrincipal, previous?: string, signal?: AbortSignal) {
+    const until = Date.now() + 12000;
+    for (;;) {
+      const active = await this.db.appUser.findFirst({ where: { id: actor.userId, isActive: true, role: actor.role }, select: { id: true } });
+      if (!active) throw new ForbiddenException();
+      const conversations = await this.list(actor);
+      const token = createHash('sha256').update(JSON.stringify(conversations.map(c => [
+        c.id, c.title, c.members.map(m => [m.user.id, m.canSend, m.user.displayName]).sort((a,b) => String(a[0]).localeCompare(String(b[0]))),
+        c.messages[0]?.id ?? null,
+      ]))).digest('hex');
+      if (token !== previous || Date.now() >= until || signal?.aborted) return { token };
+      await delay(1000, undefined, { signal }).catch(e => { if (!signal?.aborted) throw e; });
+    }
   }
   send(actor: AuthPrincipal, id: string, dto: MessageDto) {
     const body = dto.body.trim();
