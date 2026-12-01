@@ -6,7 +6,7 @@ import { Roles } from '../auth/roles.decorator';
 import { CurrentUser } from '../auth/current-user.decorator';
 import type { AuthPrincipal } from '../auth/auth.types';
 import { ConnectService } from './connect.service';
-import { DirectDto, FileMessageDto, GroupDto, MessageDto } from './connect.dto';
+import { DirectDto, FileMessageDto, GroupDto, MessageDto, EditMessageDto, ReactionDto, ForwardDto } from './connect.dto';
 
 @Controller('api/v1/connect')
 @UseGuards(AuthGuard, RolesGuard)
@@ -34,5 +34,13 @@ export class ConnectController {
   sendFile(@CurrentUser() actor: AuthPrincipal, @Param('id', ParseUUIDPipe) id: string, @Body() dto: FileMessageDto) { return this.service.sendFile(actor, id, dto); }
   @Header('Cache-Control', 'no-store') @Get('conversations/:id/files/:messageId')
   downloadFile(@CurrentUser() actor: AuthPrincipal, @Param('id', ParseUUIDPipe) id: string, @Param('messageId', ParseUUIDPipe) messageId: string) { return this.service.downloadFile(actor, id, messageId); }
+  @Header('Cache-Control', 'no-store') @Put('conversations/:id/messages/:messageId')
+  edit(@CurrentUser() actor: AuthPrincipal, @Param('id', ParseUUIDPipe) id: string, @Param('messageId', ParseUUIDPipe) messageId: string, @Body() dto: EditMessageDto) { return this.service.edit(actor,id,messageId,dto.body); }
+  @Header('Cache-Control', 'no-store') @Delete('conversations/:id/messages/:messageId')
+  remove(@CurrentUser() actor: AuthPrincipal, @Param('id', ParseUUIDPipe) id: string, @Param('messageId', ParseUUIDPipe) messageId: string) { return this.service.removeMessage(actor,id,messageId); }
+  @Header('Cache-Control', 'no-store') @Put('conversations/:id/messages/:messageId/reaction')
+  react(@CurrentUser() actor: AuthPrincipal, @Param('id', ParseUUIDPipe) id: string, @Param('messageId', ParseUUIDPipe) messageId: string, @Body() dto: ReactionDto) { return this.service.react(actor,id,messageId,dto.emoji); }
+  @Header('Cache-Control', 'no-store') @Post('conversations/:id/messages/:messageId/forward')
+  forward(@CurrentUser() actor: AuthPrincipal, @Param('id', ParseUUIDPipe) id: string, @Param('messageId', ParseUUIDPipe) messageId: string, @Body() dto: ForwardDto) { return this.service.forward(actor,id,messageId,dto); }
   @Header('Cache-Control', 'no-store') @Post('conversations/:id/messages') send(@CurrentUser() actor: AuthPrincipal, @Param('id', ParseUUIDPipe) id: string, @Body() dto: MessageDto) { return this.service.send(actor, id, dto); }
 }
