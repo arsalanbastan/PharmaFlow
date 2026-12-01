@@ -9,6 +9,8 @@ environment:
   sdk: ">=3.12.0 <4.0.0"
 
 dependencies:
+  connect_ui:
+    path: ../../packages/connect_ui
   display_settings_ui:
     path: ../../packages/display_settings_ui
   sales_invoices_ui:
