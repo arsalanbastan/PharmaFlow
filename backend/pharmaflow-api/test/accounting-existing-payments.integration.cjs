@@ -2,6 +2,7 @@
 const assert=require('node:assert/strict');
 const {randomUUID}=require('node:crypto');
 const {PrismaClient}=require('@prisma/client');
+const {CashPaymentsService}=require('../dist/src/cash-payments/cash-payments.service');
 const {InvoicesService}=require('../dist/src/invoices/invoices.service');
 const {AuditLogService}=require('../dist/src/audit/audit-log.service');
 const {AuditContextService}=require('../dist/src/audit/audit-context.service');
@@ -58,6 +59,19 @@ const run=fn=>context.run({source:'MOBILE_APP',actorVerified:true,actorUserId:ra
   assert.equal((await summary()).openingAdjustmentsInYear,'-400000000');
   assert.equal((await service.listOpeningAdjustments(company.id)).length,1);
   await assert.rejects(()=>run(()=>service.createOpeningAdjustment(company.id,{...adjustment,amount:'1'})));
+  const cashService=new CashPaymentsService(db,new AuditLogService(db,context));
+  const linked=await db.cashPayment.findFirst({where:{companyId:company.id}});
+  await assert.rejects(()=>run(()=>cashService.remove(linked.id)), e=>e.getStatus?.()===409 && e.getResponse().code==='ACCOUNTING_PAYMENT_PROTECTED');
+  assert.equal((await db.cashPayment.findUnique({where:{id:linked.id}})).deletedAt,null);
+  const cashAllocation=(await service.settlementHistory(a.id)).items.find(x=>x.type==='CASH');
+  await run(()=>service.releasePaymentAllocation(a.id,cashAllocation.id,{kind:'CASH',expectedAmount:cashAllocation.amount,expectedUpdatedAt:cashAllocation.updatedAt.toISOString(),reason:'CI cash deletion'}));
+  const deleted=await run(()=>cashService.remove(linked.id));
+  assert.ok(deleted.deletedAt);
+  const repeated=await run(()=>cashService.remove(linked.id));
+  assert.equal(repeated.deletedAt.toISOString(),deleted.deletedAt.toISOString());
+  assert.equal((await summary()).closingPayable,'6100000000');
+  await run(()=>cashService.remove(foreign.id));
+  console.log('PASS: protected cash deletion, release, ledger reversal, idempotent retry');
   console.log('PASS: existing payments, no double count, mixed settlement replay, company isolation, allocation release, concurrent credit cap, signed opening adjustment');
  }finally{await db.$disconnect();}
 })().catch(error=>{console.error(error);process.exitCode=1;});
