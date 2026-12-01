@@ -6,9 +6,11 @@ class AppBottomNavigation extends StatelessWidget {
   const AppBottomNavigation({
     required this.currentDestination,
     required this.onDestinationSelected,
+    this.unreadCount = 0,
     super.key,
   });
 
+  final int unreadCount;
   final AppShellDestination currentDestination;
   final ValueChanged<AppShellDestination> onDestinationSelected;
 
@@ -29,7 +31,7 @@ class AppBottomNavigation extends StatelessWidget {
           onDestinationSelected: (index) {
             onDestinationSelected(AppShellDestination.values[index]);
           },
-          destinations: const [
+          destinations: [
             NavigationDestination(
               icon: Icon(Icons.home_outlined),
               selectedIcon: Icon(Icons.home),
@@ -46,8 +48,8 @@ class AppBottomNavigation extends StatelessWidget {
               label: 'حسابداری',
             ),
             NavigationDestination(
-              icon: Icon(Icons.chat_bubble_outline),
-              selectedIcon: Icon(Icons.chat_bubble),
+              icon: Badge(isLabelVisible: unreadCount>0,label:Text(unreadCount>99?'99+':'$unreadCount'),child:const Icon(Icons.chat_bubble_outline)),
+              selectedIcon: Badge(isLabelVisible: unreadCount>0,label:Text(unreadCount>99?'99+':'$unreadCount'),child:const Icon(Icons.chat_bubble)),
               label: 'گفتگوها',
             ),
             NavigationDestination(
