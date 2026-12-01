@@ -1,3 +1,4 @@
+import type { TaskEvent } from '../connect/connect-task-notifications';
 import { Injectable, OnModuleDestroy } from '@nestjs/common';
 import {
   cert,
@@ -29,20 +30,34 @@ export type PushSendResult =
 export type PushNotificationMode = 'AUDIBLE' | 'SILENT';
 
 export type SupportedPushEventType =
-  'ORDER_CREATED' | 'CHEQUE_CREATED' | 'CASH_PAYMENT_CREATED' | 'CONNECT_MESSAGE';
+  'ORDER_CREATED' | 'CHEQUE_CREATED' | 'CASH_PAYMENT_CREATED' | 'CONNECT_MESSAGE' | TaskEvent;
 
 type PushEventDescriptor = {
   title: string;
   body: string;
   aggregateBody: (count: number) => string;
-  idKey: 'orderId' | 'chequeId' | 'cashPaymentId' | 'messageId';
-  collapsePrefix: 'order' | 'cheque' | 'cash-payment' | 'connect';
+  idKey: 'orderId' | 'chequeId' | 'cashPaymentId' | 'messageId' | 'taskId';
+  collapsePrefix: 'order' | 'cheque' | 'cash-payment' | 'connect' | 'task';
 };
 
 function pushEventDescriptor(
   eventType: SupportedPushEventType,
 ): PushEventDescriptor {
   switch (eventType) {
+    case 'CONNECT_TASK_CREATED':
+    case 'CONNECT_TASK_REMINDER':
+    case 'CONNECT_TASK_OVERDUE':
+    case 'CONNECT_TASK_COMPLETED':
+    case 'CONNECT_TASK_APPROVED': {
+      const body = {
+        CONNECT_TASK_CREATED:'وظیفه جدید برای شما ثبت شد.',
+        CONNECT_TASK_REMINDER:'مهلت انجام وظیفه نزدیک است.',
+        CONNECT_TASK_OVERDUE:'مهلت انجام وظیفه گذشته است.',
+        CONNECT_TASK_COMPLETED:'یک وظیفه تکمیل شد.',
+        CONNECT_TASK_APPROVED:'انجام وظیفه تأیید شد.',
+      }[eventType];
+      return { title:'وظایف PharmaFlow',body,aggregateBody:()=>body,idKey:'taskId',collapsePrefix:'task' };
+    }
     case 'CONNECT_MESSAGE':
       return { title: 'PharmaFlow', body: 'پیام جدید در گفتگوها', aggregateBody: () => 'پیام جدید در گفتگوها', idKey: 'messageId', collapsePrefix: 'connect' };
     case 'ORDER_CREATED':
