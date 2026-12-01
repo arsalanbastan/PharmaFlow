@@ -41,6 +41,7 @@ class _ConnectPageState extends State<ConnectView> {
   bool _reloadQueued = false;
   bool _failed = false;
   String? _changeToken;
+  Timer? _presenceTimer;
   final _changes = StreamController<void>.broadcast();
   ConnectRequest get _request => widget.request;
 
@@ -49,10 +50,12 @@ class _ConnectPageState extends State<ConnectView> {
     super.initState();
     Future.microtask(_load);
     unawaited(_watchChanges());
+    _presenceTimer=Timer.periodic(const Duration(seconds:20), (_) => unawaited(_load()));
   }
 
   @override
   void dispose() {
+    _presenceTimer?.cancel();
     unawaited(_changes.close());
     super.dispose();
   }
@@ -111,6 +114,19 @@ class _ConnectPageState extends State<ConnectView> {
     return others.isEmpty ? 'گفتگوی خصوصی' : others.first['displayName'].toString();
   }
 
+  String _presence(_Json row) {
+    if(row['kind']!='DIRECT') return '';
+    final peers=_rows(row['members']).map((m)=>m['user'] as Map).where((u)=>u['id']!=widget.userId);
+    if(peers.isEmpty) return '';
+    final seen=DateTime.tryParse(peers.first['connectLastSeenAt']?.toString() ?? '');
+    if(seen==null) return 'آخرین فعالیت نامشخص';
+    final elapsed=DateTime.now().difference(seen).inSeconds;
+    if(elapsed>=-5 && elapsed<=45) return 'فعال';
+    final local=seen.toLocal();
+    final time='${local.hour.toString().padLeft(2,'0')}:${local.minute.toString().padLeft(2,'0')}';
+    if(elapsed<86400) return 'آخرین فعالیت: $time';
+    return 'آخرین فعالیت: بیش از یک روز قبل';
+  }
   void _error() {
     if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('عملیات انجام نشد. اتصال و دسترسی را بررسی کنید.')));
   }
@@ -202,7 +218,7 @@ class _ConnectPageState extends State<ConnectView> {
         if (visible.isEmpty && !_failed) const Padding(padding:EdgeInsets.all(24),child: Text('گفتگویی برای نمایش وجود ندارد.',textAlign:TextAlign.center)),
         for (final row in visible) ListTile(
           leading: CircleAvatar(child: Icon(row['kind']=='GROUP'?Icons.groups_outlined:Icons.person_outline)),
-          title: Text(_title(row,me)),
+          title: Column(crossAxisAlignment:CrossAxisAlignment.start,children:[Text(_title(row,me)),if(row['kind']=='DIRECT') Text(_presence(row),style:Theme.of(context).textTheme.labelSmall)]),
           subtitle: Text(_rows(row['messages']).isEmpty?'هنوز پیامی ارسال نشده':(_rows(row['messages']).first['body'].toString().isNotEmpty ? _rows(row['messages']).first['body'].toString() : '📎 فایل پیوست'),maxLines:1,overflow:TextOverflow.ellipsis),
           trailing: Row(mainAxisSize:MainAxisSize.min,children:[
             if ((row['unreadCount'] as num? ?? 0)>0) Badge(label:Text(row['unreadCount'].toString())),
