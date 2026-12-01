@@ -1,8 +1,9 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:connect_ui/connect_view.dart';
 
-Future<dynamic> request(String method, String path, {Object? body, Map<String,String>? query}) async => <dynamic>[];
+Future<dynamic> request(String method, String path, {Object? body, Map<String,String>? query}) async => path == '/connect/changes' ? await Completer<dynamic>().future : <dynamic>[];
 
 void main() {
   for (final manager in [true,false]) {
