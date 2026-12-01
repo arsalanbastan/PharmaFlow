@@ -5,9 +5,10 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../database/prisma/prisma.service';
 import type { AuthPrincipal } from '../auth/auth.types';
-import { FileMessageDto, GroupDto, MessageDto } from './connect.dto';
+import { FileMessageDto, GroupDto, MessageDto, ForwardDto } from './connect.dto';
 
 const publicUser = { id: true, displayName: true, role: true } as const;
+const messageFields = { id: true, body: true, createdAt: true, editedAt: true, deletedAt: true, replyToId: true, forwarded: true, sender: { select: publicUser }, reactions: { select: { userId: true, emoji: true } } } as const;
 const attachmentFields = { fileName: true, fileSize: true, mimeType: true } as const;
 const defaults = [
   ['GENERAL', 'گفتگوی عمومی داروخانه'],
@@ -45,15 +46,16 @@ export class ConnectService {
       select: publicUser, orderBy: [{ displayName: 'asc' }, { id: 'asc' }], take: 500,
     });
   }
-  list(actor: AuthPrincipal) {
-    return this.db.connectConversation.findMany({
+  async list(actor: AuthPrincipal) {
+    const rows = await this.db.connectConversation.findMany({
       where: { archivedAt: null, members: { some: { userId: actor.userId } } },
       select: { id: true, kind: true, title: true, systemKey: true, createdAt: true,
         members: { select: { user: { select: publicUser }, canSend: true } },
         messages: { orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], take: 1,
-          select: { id: true, body: true, createdAt: true, senderId: true, attachment: { select: attachmentFields } } } },
+          select: { id: true, body: true, createdAt: true, deletedAt: true, editedAt: true, senderId: true, attachment: { select: attachmentFields } } } },
       orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], take: 500,
     });
+    return rows.map(c=>({...c,messages:c.messages.map(m=>m.deletedAt?{...m,attachment:null,body:''}:m)}));
   }
   direct(actor: AuthPrincipal, peer: string) {
     if (peer === actor.userId) throw new BadRequestException('Choose another user');
@@ -127,24 +129,29 @@ export class ConnectService {
       await this.membership(tx, actor, id);
       const cursor = before ? await tx.connectMessage.findFirst({ where: { id: before, conversationId: id }, select: { id: true } }) : null;
       if (before && !cursor) throw new NotFoundException('Message not found');
-      return tx.connectMessage.findMany({ where: { conversationId: id },
+      const rows = await tx.connectMessage.findMany({ where: { conversationId: id },
         ...(cursor ? { cursor: { id: cursor.id }, skip: 1 } : {}),
         orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], take: 50,
-        select: { id: true, body: true, createdAt: true, attachment: { select: attachmentFields }, sender: { select: publicUser } } });
+        select: { ...messageFields, attachment: { select: attachmentFields } } });
+      return rows.map(m => m.deletedAt ? {...m, attachment:null, reactions:[], body:''} : m);
     });
   }
   // Bounded long polling. Return only an invalidation token, never chat content.
   // Every subsequent message fetch goes through the normal membership guard.
+  private async validateReply(tx: Prisma.TransactionClient, conversationId: string, replyToId?: string) {
+    if (replyToId && !await tx.connectMessage.findFirst({ where: { id: replyToId, conversationId, deletedAt: null }, select: { id: true } })) throw new NotFoundException('Reply message not found');
+  }
   async waitForChange(actor: AuthPrincipal, previous?: string, signal?: AbortSignal) {
     const until = Date.now() + 12000;
     for (;;) {
       const active = await this.db.appUser.findFirst({ where: { id: actor.userId, isActive: true, role: actor.role }, select: { id: true } });
       if (!active) throw new ForbiddenException();
       const conversations = await this.list(actor);
-      const token = createHash('sha256').update(JSON.stringify(conversations.map(c => [
+      const revisions = await this.db.connectConversation.findMany({ where: { id: { in: conversations.map(c => c.id) }, members: { some: { userId: actor.userId } } }, select: { id: true, revision: true }, orderBy: { id: 'asc' } });
+      const token = createHash('sha256').update(JSON.stringify([revisions, conversations.map(c => [
         c.id, c.title, c.members.map(m => [m.user.id, m.canSend, m.user.displayName]).sort((a,b) => String(a[0]).localeCompare(String(b[0]))),
-        c.messages[0]?.id ?? null,
-      ]))).digest('hex');
+        c.messages[0]?.id ?? null, c.messages[0]?.editedAt ?? null, c.messages[0]?.deletedAt ?? null,
+      ])])).digest('hex');
       if (token !== previous || Date.now() >= until || signal?.aborted) return { token };
       await delay(1000, undefined, { signal }).catch(e => { if (!signal?.aborted) throw e; });
     }
@@ -164,10 +171,11 @@ export class ConnectService {
       if (!member.canSend) throw new ForbiddenException('Sending disabled');
       const existing = await tx.connectMessage.findUnique({ where: { id: dto.id }, include: { attachment: true } });
       if (existing && (existing.senderId !== actor.userId || existing.conversationId !== id ||
-        existing.body !== body || existing.attachment?.storageKey !== storageKey ||
+        existing.body !== body || existing.replyToId !== (dto.replyToId ?? null) || existing.deletedAt || existing.attachment?.storageKey !== storageKey ||
         existing.attachment?.fileName !== fileName || existing.attachment?.mimeType !== mimeType)) {
         throw new ConflictException('Message identifier conflict');
       }
+      if (!existing) await this.validateReply(tx, id, dto.replyToId);
       return existing;
     };
     const existing = await this.tx(check);
@@ -176,20 +184,76 @@ export class ConnectService {
     return this.tx(async tx => {
       const replay = await check(tx);
       if (replay) return { id: replay.id };
-      return tx.connectMessage.create({ data: { id: dto.id, conversationId: id, senderId: actor.userId, body,
+      return tx.connectMessage.create({ data: { id: dto.id, conversationId: id, senderId: actor.userId, body, replyToId: dto.replyToId,
         attachment: { create: { fileName, fileSize: bytes.length, mimeType, storageKey } } }, select: { id: true } });
     });
   }
   async downloadFile(actor: AuthPrincipal, id: string, messageId: string) {
     const attachment = await this.tx(async tx => {
       await this.membership(tx, actor, id);
-      const item = await tx.connectAttachment.findFirst({ where: { messageId, message: { conversationId: id } } });
+      const item = await tx.connectAttachment.findFirst({ where: { messageId, message: { conversationId: id, deletedAt: null } } });
       if (!item) throw new NotFoundException('File not found');
       return item;
     });
     const bytes = await this.storage.get(attachment.storageKey, attachment.fileSize);
-    await this.tx(tx => this.membership(tx, actor, id));
+    await this.tx(async tx => { await this.membership(tx, actor, id); if (!await tx.connectMessage.findFirst({where:{id:messageId, conversationId:id, deletedAt:null}})) throw new NotFoundException(); });
     return { fileName: attachment.fileName, mimeType: attachment.mimeType, data: bytes.toString('base64') };
+  }
+  private async target(tx: Prisma.TransactionClient, actor: AuthPrincipal, id: string, messageId: string) {
+    await this.membership(tx, actor, id);
+    const message = await tx.connectMessage.findFirst({ where: { id: messageId, conversationId: id }, include: { attachment: true } });
+    if (!message) throw new NotFoundException();
+    return message;
+  }
+  edit(actor: AuthPrincipal, id: string, messageId: string, body: string) {
+    return this.tx(async tx => {
+      const m = await this.target(tx, actor, id, messageId);
+      if (m.senderId !== actor.userId || m.deletedAt) throw new ForbiddenException();
+      const member = await this.membership(tx, actor, id);
+      if (!member.canSend) throw new ForbiddenException();
+      body = body.trim();
+      if (!body && !m.attachment) throw new BadRequestException('Empty message');
+      await tx.connectMessage.update({ where: { id: messageId }, data: { body, editedAt: new Date() } });
+      await tx.connectConversation.update({where:{id},data:{revision:{increment:1}}});
+      return {id:messageId};
+    });
+  }
+  removeMessage(actor: AuthPrincipal, id: string, messageId: string) {
+    return this.tx(async tx => {
+      const m = await this.target(tx, actor, id, messageId);
+      if (m.senderId !== actor.userId) throw new ForbiddenException();
+      if (!m.deletedAt) {
+        await tx.connectMessage.update({where:{id:messageId},data:{body:'',deletedAt:new Date(),replyToId:null}});
+        await tx.connectReaction.deleteMany({where:{messageId}});
+        await tx.connectConversation.update({where:{id},data:{revision:{increment:1}}});
+      }
+      return {id:messageId};
+    });
+  }
+  react(actor: AuthPrincipal, id: string, messageId: string, emoji: string) {
+    return this.tx(async tx => {
+      const m = await this.target(tx, actor, id, messageId);
+      if (m.deletedAt) throw new NotFoundException();
+      if (!(await this.membership(tx, actor, id)).canSend) throw new ForbiddenException();
+      const key = {messageId,userId:actor.userId};
+      if (!emoji) await tx.connectReaction.deleteMany({where:key});
+      else await tx.connectReaction.upsert({where:{messageId_userId:key},create:{...key,emoji},update:{emoji}});
+      await tx.connectConversation.update({where:{id},data:{revision:{increment:1}}});
+      return {id:messageId};
+    });
+  }
+  forward(actor: AuthPrincipal, id: string, messageId: string, dto: ForwardDto) {
+    return this.tx(async tx => {
+      const m = await this.target(tx, actor, id, messageId);
+      if (m.deletedAt || m.attachment) throw new BadRequestException('Only active text messages can be forwarded');
+      if (!(await this.membership(tx, actor, dto.destinationId)).canSend) throw new ForbiddenException();
+      const existing = await tx.connectMessage.findUnique({where:{id:dto.id}});
+      if (existing) {
+        if (existing.senderId!==actor.userId || existing.conversationId!==dto.destinationId || existing.body!==m.body || !existing.forwarded || existing.deletedAt) throw new ConflictException();
+        return {id:existing.id};
+      }
+      return tx.connectMessage.create({data:{id:dto.id,conversationId:dto.destinationId,senderId:actor.userId,body:m.body,forwarded:true},select:{id:true}});
+    });
   }
   send(actor: AuthPrincipal, id: string, dto: MessageDto) {
     const body = dto.body.trim();
@@ -199,10 +263,11 @@ export class ConnectService {
       if (!member.canSend) throw new ForbiddenException('Sending disabled');
       const existing = await tx.connectMessage.findUnique({ where: { id: dto.id } });
       if (existing) {
-        if (await tx.connectAttachment.findUnique({ where: { messageId: dto.id } }) || existing.senderId !== actor.userId || existing.conversationId !== id || existing.body !== body) throw new ConflictException('Message identifier conflict');
+        if (await tx.connectAttachment.findUnique({ where: { messageId: dto.id } }) || existing.senderId !== actor.userId || existing.conversationId !== id || existing.body !== body || existing.replyToId !== (dto.replyToId ?? null) || existing.deletedAt) throw new ConflictException('Message identifier conflict');
         return existing;
       }
-      return tx.connectMessage.create({ data: { id: dto.id, conversationId: id, senderId: actor.userId, body } });
+      await this.validateReply(tx, id, dto.replyToId);
+      return tx.connectMessage.create({ data: { id: dto.id, conversationId: id, senderId: actor.userId, body, replyToId: dto.replyToId } });
     });
   }
 }
