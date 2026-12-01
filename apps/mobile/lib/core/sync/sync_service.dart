@@ -1520,6 +1520,11 @@ class SyncService {
       return false;
     }
 
+    // Protected deletes require explicit user review, not automatic retry.
+    if (item.operation == SyncOperation.delete &&
+        (item.errorMessage?.contains('ACCOUNTING_PAYMENT_PROTECTED') ?? false)) {
+      return false;
+    }
     final lastAttemptAt = item.lastAttemptAt;
     if (lastAttemptAt == null) {
       return true;
