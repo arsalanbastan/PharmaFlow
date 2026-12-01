@@ -29,20 +29,22 @@ export type PushSendResult =
 export type PushNotificationMode = 'AUDIBLE' | 'SILENT';
 
 export type SupportedPushEventType =
-  'ORDER_CREATED' | 'CHEQUE_CREATED' | 'CASH_PAYMENT_CREATED';
+  'ORDER_CREATED' | 'CHEQUE_CREATED' | 'CASH_PAYMENT_CREATED' | 'CONNECT_MESSAGE';
 
 type PushEventDescriptor = {
   title: string;
   body: string;
   aggregateBody: (count: number) => string;
-  idKey: 'orderId' | 'chequeId' | 'cashPaymentId';
-  collapsePrefix: 'order' | 'cheque' | 'cash-payment';
+  idKey: 'orderId' | 'chequeId' | 'cashPaymentId' | 'messageId';
+  collapsePrefix: 'order' | 'cheque' | 'cash-payment' | 'connect';
 };
 
 function pushEventDescriptor(
   eventType: SupportedPushEventType,
 ): PushEventDescriptor {
   switch (eventType) {
+    case 'CONNECT_MESSAGE':
+      return { title: 'PharmaFlow', body: 'پیام جدید در گفتگوها', aggregateBody: () => 'پیام جدید در گفتگوها', idKey: 'messageId', collapsePrefix: 'connect' };
     case 'ORDER_CREATED':
       return {
         title: 'سفارش جدید',
