@@ -204,14 +204,17 @@ class _ConnectPageState extends State<ConnectView> {
           leading: CircleAvatar(child: Icon(row['kind']=='GROUP'?Icons.groups_outlined:Icons.person_outline)),
           title: Text(_title(row,me)),
           subtitle: Text(_rows(row['messages']).isEmpty?'هنوز پیامی ارسال نشده':(_rows(row['messages']).first['body'].toString().isNotEmpty ? _rows(row['messages']).first['body'].toString() : '📎 فایل پیوست'),maxLines:1,overflow:TextOverflow.ellipsis),
-          trailing: widget.manager && row['kind'] == 'GROUP' ? PopupMenuButton<String>(
+          trailing: Row(mainAxisSize:MainAxisSize.min,children:[
+            if ((row['unreadCount'] as num? ?? 0)>0) Badge(label:Text(row['unreadCount'].toString())),
+            if (widget.manager && row['kind']=='GROUP') PopupMenuButton<String>(
             tooltip: 'تنظیمات گروه',
             onSelected: (value) { if (value == 'edit') { unawaited(_editGroup(row)); } else { unawaited(_archive(row)); } },
             itemBuilder: (_) => [
               const PopupMenuItem(value:'edit',child:Text('ویرایش نام و اعضا')),
               if (row['systemKey'] == null) const PopupMenuItem(value:'archive',child:Text('بایگانی گروه')),
             ],
-          ) : null,
+          ),
+          ]),
           onTap: () => _open(row['id'].toString(),_title(row,me),me),
         ),
       ]))),
@@ -237,6 +240,8 @@ class _ConversationPageState extends State<_ConversationPage> {
   bool _loading = false, _sending = false, _failed = false;
   _Json? _pending;
   _Json? _reply;
+  final Set<String> _acknowledged = {};
+  bool _ackBusy = false;
   bool _actionBusy = false;
   PlatformFile? _file;
   bool _picking = false;
@@ -300,10 +305,25 @@ class _ConversationPageState extends State<_ConversationPage> {
       if (mounted) setState(() { _playingId = null; _messages = []; _hasOlder = true; _failed = true; });
     } finally { _finishLoad(); }
   }
+  Future<void> _acknowledge() async {
+    if (!mounted || _ackBusy || ModalRoute.of(context)?.isCurrent != true ||
+        WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed) return;
+    final ids = _messages.where((m) => m['deletedAt']==null && (m['sender'] as Map)['id']!=widget.me)
+      .map((m)=>m['id'].toString()).where((id)=>!_acknowledged.contains(id)).take(50).toList();
+    if(ids.isEmpty) return;
+    _ackBusy=true;
+    try {
+      await widget.request('POST','/connect/conversations/${widget.id}/read',body:{'messageIds':ids});
+      if(mounted) _acknowledged.addAll(ids);
+    } catch (_) {
+      // Retry on a subsequent refresh.
+    } finally { _ackBusy=false; }
+  }
   void _finishLoad() {
     _loading = false;
     if (!mounted) return;
     setState(() {});
+    WidgetsBinding.instance.addPostFrameCallback((_) { if(mounted) unawaited(_acknowledge()); });
     if (_reloadQueued) { _reloadQueued = false; unawaited(_load()); }
   }
   Future<void> _older() async {
@@ -575,7 +595,15 @@ class _ConversationPageState extends State<_ConversationPage> {
             if (m['body'].toString().isNotEmpty) SelectableText(m['body'].toString()),
             if(m['reactions'] is List && (m['reactions'] as List).isNotEmpty) Text(_rows(m['reactions']).map((r)=>r['emoji']).join(' ')),
             if(m['editedAt']!=null && m['deletedAt']==null) const Text('ویرایش شده',style:TextStyle(fontSize:11)),
-            if (date!=null) Text(TimeOfDay.fromDateTime(date).format(context),style:Theme.of(context).textTheme.labelSmall),
+            Row(mainAxisSize:MainAxisSize.min,children:[
+              if(date!=null) Text(TimeOfDay.fromDateTime(date).format(context),style:Theme.of(context).textTheme.labelSmall),
+              if(mine && m['deletedAt']==null) ...[
+                const SizedBox(width:4),
+                Icon((m['readCount'] as num? ?? 0)>0 ? Icons.done_all : Icons.done,size:16,
+                  color:(m['recipientCount'] as num? ?? 0)>0 && (m['readCount'] as num? ?? 0)==m['recipientCount'] ? Colors.blue : colors.onSurfaceVariant),
+                if((m['recipientCount'] as num? ?? 0)>1) Text('${m['readCount'] ?? 0}/${m['recipientCount']}',style:Theme.of(context).textTheme.labelSmall),
+              ],
+            ]),
           ]),
         )));
       })),
