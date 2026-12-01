@@ -571,6 +571,7 @@ model AppUser {
 
   sessions    AuthSession[]
   pushDevices PushDevice[]
+  connectLastSeenAt DateTime?
   connectMemberships ConnectMember[]
   connectMessages ConnectMessage[]
 
