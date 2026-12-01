@@ -1,7 +1,7 @@
 name: Accounting development checks
 on:
   push:
-    branches: [feature/accounting-management, feature/accounting-price-integration, fix/accounting-mobile-layout-20261130, fix/accounting-compact-table-20261130]
+    branches: [feature/accounting-management, feature/accounting-price-integration, fix/accounting-mobile-layout-20261130, fix/accounting-compact-table-20261130, fix/cash-payment-delete-20261201]
   workflow_dispatch:
 concurrency:
   group: accounting-${{ github.ref }}
