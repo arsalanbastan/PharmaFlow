@@ -6,7 +6,7 @@ import { Roles } from '../auth/roles.decorator';
 import { CurrentUser } from '../auth/current-user.decorator';
 import type { AuthPrincipal } from '../auth/auth.types';
 import { ConnectService } from './connect.service';
-import { DirectDto, FileMessageDto, GroupDto, MessageDto, EditMessageDto, ReactionDto, ForwardDto } from './connect.dto';
+import { DirectDto, FileMessageDto, GroupDto, MessageDto, EditMessageDto, ReactionDto, ForwardDto, ReadMessagesDto } from './connect.dto';
 
 @Controller('api/v1/connect')
 @UseGuards(AuthGuard, RolesGuard)
@@ -15,6 +15,10 @@ export class ConnectController {
   constructor(private readonly service: ConnectService) {}
   @Header('Cache-Control', 'no-store') @Get('users') directory(@CurrentUser() actor: AuthPrincipal) { return this.service.directory(actor); }
   @Header('Cache-Control', 'no-store') @Get('conversations') list(@CurrentUser() actor: AuthPrincipal) { return this.service.list(actor); }
+  @Header('Cache-Control', 'no-store') @Get('unread-count')
+  unread(@CurrentUser() actor:AuthPrincipal) { return this.service.unreadCount(actor); }
+  @Header('Cache-Control', 'no-store') @Post('conversations/:id/read')
+  read(@CurrentUser() actor:AuthPrincipal,@Param('id',ParseUUIDPipe) id:string,@Body() dto:ReadMessagesDto) { return this.service.markRead(actor,id,dto.messageIds); }
   @Header('Cache-Control', 'no-store') @Get('changes')
   async changes(@CurrentUser() actor: AuthPrincipal, @Query('since') since: string | undefined, @Res({ passthrough: true }) response: Response) {
     if (since !== undefined && (typeof since !== 'string' || !/^[a-f0-9]{64}$/.test(since))) throw new BadRequestException('Invalid change token');
