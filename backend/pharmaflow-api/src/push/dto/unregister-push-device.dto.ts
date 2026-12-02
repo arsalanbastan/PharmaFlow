@@ -6,6 +6,6 @@ export class UnregisterPushDeviceDto {
   @MaxLength(200)
   installationId!: string;
 
-  @IsIn(['com.example.pharmaflow', 'com.example.pharmaflow.dev', 'com.example.pharmaflow.staff'])
+  @IsIn(['com.example.pharmaflow', 'com.example.pharmaflow.dev', 'com.example.pharmaflow.staff', 'com.example.pharmaflow.staff.dev'])
   appPackage!: string;
 }

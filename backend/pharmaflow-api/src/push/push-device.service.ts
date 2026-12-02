@@ -17,7 +17,7 @@ export class PushDeviceService {
   constructor(private readonly prisma: PrismaService) {}
 
   async register(user: AuthPrincipal, dto: RegisterPushDeviceDto) {
-    if (dto.appPackage !== 'com.example.pharmaflow.staff') this.assertManager(user);
+    if (!['com.example.pharmaflow.staff','com.example.pharmaflow.staff.dev'].includes(dto.appPackage)) this.assertManager(user);
 
     const now = new Date();
     const token = dto.token.trim();
@@ -221,7 +221,7 @@ export class PushDeviceService {
   }
 
   async unregister(user: AuthPrincipal, dto: UnregisterPushDeviceDto) {
-    this.assertManager(user);
+    if (!['com.example.pharmaflow.staff','com.example.pharmaflow.staff.dev'].includes(dto.appPackage)) this.assertManager(user);
 
     const now = new Date();
 

@@ -234,6 +234,7 @@ class _StaffHomePageState extends State<StaffHomePage> {
   final _dashboardKey = GlobalKey<StaffOrdersDashboardState>();
   final _salesPageKey = GlobalKey<StaffSalesPageState>();
   final _updateRunner = StaffUpdateRunner();
+  static const _pushAppPackage = kDebugMode ? 'com.example.pharmaflow.staff.dev' : 'com.example.pharmaflow.staff';
   final _connectClient = http.Client();
   Future<dynamic> _connectStatus(String method,String path,{Object? body,Map<String,String>? query}) async {
     final session=await StaffAuthTokenStorage().load();
@@ -259,7 +260,7 @@ class _StaffHomePageState extends State<StaffHomePage> {
       if (!mounted || _loggingOut || !_pushReady || token.trim().isEmpty || _installationId == null) return;
       await _connectStatus('POST','/push/devices/register',body:{
         'token':token,'installationId':_installationId,'platform':'android',
-        'appPackage':'com.example.pharmaflow.staff',
+        'appPackage':_pushAppPackage,
       });
     });
     _pushQueue = work.catchError((Object _) {});
@@ -325,7 +326,7 @@ class _StaffHomePageState extends State<StaffHomePage> {
     if(_installationId!=null) {
       try {
         await _connectStatus('POST','/push/devices/unregister',body:{
-          'installationId':_installationId,'appPackage':'com.example.pharmaflow.staff',
+          'installationId':_installationId,'appPackage':_pushAppPackage,
         });
       } catch (_) {}
     }

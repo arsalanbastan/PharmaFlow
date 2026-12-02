@@ -23,7 +23,7 @@ export class RegisterPushDeviceDto {
   @IsIn(['android'])
   platform!: string;
 
-  @IsIn(['com.example.pharmaflow', 'com.example.pharmaflow.dev', 'com.example.pharmaflow.staff'])
+  @IsIn(['com.example.pharmaflow', 'com.example.pharmaflow.dev', 'com.example.pharmaflow.staff', 'com.example.pharmaflow.staff.dev'])
   appPackage!: string;
 
   @IsOptional()

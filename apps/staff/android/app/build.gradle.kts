@@ -51,7 +51,13 @@ android {
         }
     }
     buildTypes {
+        getByName("debug") {
+            applicationIdSuffix = ".dev"
+            versionNameSuffix = "-dev"
+            manifestPlaceholders["appName"] = "PharmaFlow Staff Dev"
+        }
         release {
+            manifestPlaceholders["appName"] = "PharmaFlow Staff"
             if (hasReleaseKeystore) {
                 signingConfig = signingConfigs.getByName("release")
             }

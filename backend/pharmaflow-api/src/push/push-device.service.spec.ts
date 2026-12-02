@@ -112,6 +112,20 @@ describe('PushDeviceService', () => {
     expect(prisma.$transaction).not.toHaveBeenCalled();
   });
 
+  it.each(['com.example.pharmaflow.staff','com.example.pharmaflow.staff.dev'])('allows STAFF to register and revoke own %s device', async (appPackage) => {
+    tx.pushDevice.findFirst.mockResolvedValue(null);
+    tx.pushDevice.deleteMany.mockResolvedValue({count:0});
+    tx.pushDevice.create.mockResolvedValue({...existingDevice,appPackage});
+    await expect(service.register(staff,{token:'new-token-1234567890',installationId:'install-12345678',platform:'android',appPackage})).resolves.toMatchObject({appPackage});
+    prisma.pushDevice.updateMany.mockResolvedValue({count:1});
+    await expect(service.unregister(staff,{installationId:'install-12345678',appPackage})).resolves.toEqual({ok:true});
+    expect(prisma.pushDevice.updateMany).toHaveBeenCalledWith(expect.objectContaining({where:expect.objectContaining({userId:staff.userId,appPackage})}));
+  });
+  it('rejects STAFF revocation of a Manager package', async () => {
+    await expect(service.unregister(staff,{installationId:'install-12345678',appPackage:'com.example.pharmaflow.dev'})).rejects.toBeInstanceOf(ForbiddenException);
+    expect(prisma.pushDevice.updateMany).not.toHaveBeenCalled();
+  });
+
   it('acknowledges only sent notifications up to the tapped delivery', async () => {
     const deliveryId =
       'dddddddd-dddd-4ddd-8ddd-dddddddddddd';
