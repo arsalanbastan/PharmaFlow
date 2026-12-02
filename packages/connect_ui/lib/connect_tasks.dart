@@ -11,6 +11,8 @@ typedef Json = Map<String,dynamic>;
 List<Json> rows(dynamic value) => (value as List).map((v)=>Json.from(v as Map)).toList();
 const taskLabels={'PENDING':'در انتظار','OVERDUE':'عقب‌افتاده','AWAITING_APPROVAL':'در انتظار تأیید','COMPLETED':'انجام‌شده','CANCELED':'لغوشده'};
 const priorityLabels={'NORMAL':'عادی','IMPORTANT':'مهم','URGENT':'فوری'};
+const recurrenceLabels={'NONE':'فقط یک بار','DAILY':'روزانه','WEEKLY':'هفتگی','MONTHLY':'ماهانه'};
+const weekLabels={6:'شنبه',0:'یکشنبه',1:'دوشنبه',2:'سه‌شنبه',3:'چهارشنبه',4:'پنجشنبه',5:'جمعه'};
 const reminders={0:'بدون یادآوری',15:'۱۵ دقیقه قبل',60:'یک ساعت قبل',1440:'یک روز قبل'};
 String taskId() {
   final random=Random.secure();
@@ -89,12 +91,18 @@ class _ConnectTasksState extends State<ConnectTasks> {
         if(!mounted||result==null)return;
         setState(()=>_pendingCreate=result);
       }
-      await widget.request('POST','/connect/tasks',body:_pendingCreate);
+      final recurring=_pendingCreate!.containsKey('frequency');
+      await widget.request('POST',recurring?'/connect/recurrences':'/connect/tasks',body:_pendingCreate);
       if(!mounted)return;
       setState((){_pendingCreate=null;_filter='OPEN';});
       await _load();
     }catch(_){_error(_pendingCreate==null?'دریافت فهرست پرسنل ناموفق بود.':'ثبت وظیفه تأیید نشد. برای تلاش مجدد همان دکمه را بزنید.');}
     finally{if(mounted)setState(()=>_working=false);}
+  }
+  Future<void> _recurrences() async {
+    if(!widget.manager||_working)return;
+    await Navigator.of(context).push(MaterialPageRoute<void>(builder:(_)=>_RecurrencesPage(request:widget.request)));
+    if(mounted)await _load();
   }
   Future<void> _edit(Json task) async {
     if(_working||!widget.manager)return;
@@ -158,6 +166,7 @@ class _ConnectTasksState extends State<ConnectTasks> {
         IconButton(tooltip:'به‌روزرسانی وظایف',onPressed:_loading?null:()=>_load(),icon:const Icon(Icons.refresh)),
         if(widget.manager) FilledButton.icon(onPressed:_working?null:_create,icon:const Icon(Icons.add_task),label:Text(_pendingCreate==null?'وظیفه جدید':'تلاش مجدد ثبت')),
       ])),
+      if(widget.manager) Align(alignment:AlignmentDirectional.centerStart,child:TextButton.icon(onPressed:_working?null:_recurrences,icon:const Icon(Icons.repeat),label:const Text('مدیریت برنامه‌های تکرار'))),
       SingleChildScrollView(scrollDirection:Axis.horizontal,child:Row(children:[
         for(final e in {'OPEN':'باز','OVERDUE':'عقب‌افتاده','AWAITING_APPROVAL':'تأیید مدیر','COMPLETED':'انجام‌شده','ALL':'همه'}.entries)
           Padding(padding:const EdgeInsets.symmetric(horizontal:3),child:ChoiceChip(label:Text(e.value),selected:_filter==e.key,onSelected:(_)=>setState(()=>_filter=e.key))),
@@ -181,6 +190,7 @@ class _ConnectTasksState extends State<ConnectTasks> {
       const SizedBox(height:8),
       Text('مهلت: ${dateLabel(t['dueAt'])} (ایران)'),
       Text('اولویت: ${priorityLabels[t['priority']]??'—'}'),
+      if(t['recurrenceId']!=null)const Text('نوبت یک وظیفه تکرارشونده'),
       Text('روش انجام: ${t['completionMode']=='ANY'?'یک نفر کافی است':'همه مسئولان'}'),
       Text('انجام‌شده: ${t['completedCount']} از ${t['assigneeCount']} نفر'),
       if(t['requiresApproval']==true)const Text('نیازمند تأیید مدیر'),
@@ -216,6 +226,11 @@ class _TaskEditorState extends State<_TaskEditor>{
   bool _approval=false,_evidence=false;
   int _reminder=0;
   String? _errorText;
+  String _frequency='NONE',_endMode='MANUAL';
+  final Set<int> _weekdays={};
+  int _monthDay=1;
+  Jalali? _endDate;
+  final _count=TextEditingController(text:'30');
   @override
   void initState(){
     super.initState();
@@ -233,7 +248,7 @@ class _TaskEditorState extends State<_TaskEditor>{
     }
   }
   @override
-  void dispose(){_title.dispose();_description.dispose();_search.dispose();super.dispose();}
+  void dispose(){_title.dispose();_description.dispose();_search.dispose();_count.dispose();super.dispose();}
   Future<void> _pickDate() async {
     final result=await showDialog<Jalali>(context:context,builder:(_)=>_JalaliPicker(initial:_date));
     if(mounted&&result!=null)setState(()=>_date=result);
@@ -242,6 +257,10 @@ class _TaskEditorState extends State<_TaskEditor>{
     final result=await showTimePicker(context:context,initialTime:_time,builder:(ctx,child)=>MediaQuery(data:MediaQuery.of(ctx).copyWith(alwaysUse24HourFormat:true),child:child!));
     if(mounted&&result!=null)setState(()=>_time=result);
   }
+  Future<void> _pickEnd() async{
+    final result=await showDialog<Jalali>(context:context,builder:(_)=>_JalaliPicker(initial:_endDate??_date));
+    if(mounted&&result!=null)setState(()=>_endDate=result);
+  }
   void _submit(){
     final title=_title.text.trim(),description=_description.text.trim();
     final g=_date.toGregorian();
@@ -249,7 +268,28 @@ class _TaskEditorState extends State<_TaskEditor>{
     if(title.isEmpty||title.length>160||description.length>10000||_selected.isEmpty||_selected.length>200||!due.isAfter(DateTime.now().toUtc())){
       setState(()=>_errorText='عنوان، مسئول و مهلت آینده را به‌درستی مشخص کنید.');return;
     }
-    Navigator.pop(context,{if(widget.initial==null)'id':taskId() else 'revision':widget.initial!['revision'],'title':title,'description':description,'dueAt':due.toIso8601String(),'priority':_priority,'completionMode':_mode,'requiresApproval':_approval,'requiresEvidence':_evidence,'reminderMinutes':_reminder==0?null:_reminder,'userIds':_selected.toList()});
+    final recurring=widget.initial==null&&_frequency!='NONE';
+    DateTime? endAt;
+    int? count;
+    if(recurring){
+      final local=DateTime.utc(g.year,g.month,g.day);
+      if(_frequency=='WEEKLY'&&(!_weekdays.contains(local.weekday%7)||_weekdays.isEmpty)){
+        setState(()=>_errorText='روز مهلت اولین نوبت باید یکی از روزهای انتخاب‌شده باشد.');return;
+      }
+      if(_frequency=='MONTHLY'&&_date.day!=min(_monthDay,_date.monthLength)){
+        setState(()=>_errorText='روز مهلت اولین نوبت با روز ماه انتخاب‌شده مطابقت ندارد.');return;
+      }
+      if(_endMode=='DATE'){
+        if(_endDate==null){setState(()=>_errorText='تاریخ پایان را انتخاب کنید.');return;}
+        final end=_endDate!.toGregorian();
+        endAt=DateTime.utc(end.year,end.month,end.day,23,59,59).subtract(const Duration(hours:3,minutes:30));
+        if(endAt.isBefore(due)){setState(()=>_errorText='تاریخ پایان پیش از مهلت اولین نوبت است.');return;}
+      }else if(_endMode=='COUNT'){
+        count=int.tryParse(_count.text.trim());
+        if(count==null||count<1||count>10000){setState(()=>_errorText='تعداد تکرار باید بین ۱ تا ۱۰۰۰۰ باشد.');return;}
+      }
+    }
+    Navigator.pop(context,{if(widget.initial==null)'id':taskId() else 'revision':widget.initial!['revision'],'title':title,'description':description,'dueAt':due.toIso8601String(),'priority':_priority,'completionMode':_mode,'requiresApproval':_approval,'requiresEvidence':_evidence,'reminderMinutes':_reminder==0?null:_reminder,'userIds':_selected.toList(),if(recurring)...{'frequency':_frequency,'weekdays':_frequency=='WEEKLY'?_weekdays.toList():<int>[],if(_frequency=='MONTHLY')'monthDay':_monthDay,if(endAt!=null)'endAt':endAt.toIso8601String(),if(count!=null)'maxOccurrences':count}});
   }
   @override
   Widget build(BuildContext context){
@@ -275,6 +315,18 @@ class _TaskEditorState extends State<_TaskEditor>{
         DropdownButtonFormField<String>(initialValue:_mode,decoration:const InputDecoration(labelText:'نحوه انجام'),items:const [DropdownMenuItem(value:'ALL',child:Text('همه افراد انجام دهند')),DropdownMenuItem(value:'ANY',child:Text('انجام توسط یک نفر کافی است'))],onChanged:(v)=>setState(()=>_mode=v!)),
         SwitchListTile(contentPadding:EdgeInsets.zero,title:const Text('تأیید نهایی مدیر'),value:_approval,onChanged:(v)=>setState(()=>_approval=v)),
         SwitchListTile(contentPadding:EdgeInsets.zero,title:const Text('ارسال مستندات الزامی است'),value:_evidence,onChanged:(v)=>setState(()=>_evidence=v)),
+        if(widget.initial==null)...[
+          const Divider(),
+          DropdownButtonFormField<String>(initialValue:_frequency,decoration:const InputDecoration(labelText:'نوع تکرار'),items:[for(final e in recurrenceLabels.entries)DropdownMenuItem(value:e.key,child:Text(e.value))],onChanged:(v)=>setState(()=>_frequency=v!)),
+          if(_frequency=='WEEKLY')Wrap(spacing:4,children:[for(final e in weekLabels.entries)FilterChip(label:Text(e.value),selected:_weekdays.contains(e.key),onSelected:(v)=>setState((){if(v){_weekdays.add(e.key);}else{_weekdays.remove(e.key);}}))]),
+          if(_frequency=='MONTHLY')DropdownButtonFormField<int>(initialValue:_monthDay,decoration:const InputDecoration(labelText:'روز ماه شمسی'),items:[for(var d=1;d<=31;d++)DropdownMenuItem(value:d,child:Text('$d'))],onChanged:(v)=>setState(()=>_monthDay=v!)),
+          if(_frequency!='NONE')...[
+            const Text('مهلت انتخاب‌شده، مهلت اولین نوبت است. در ماه کوتاه‌تر، آخرین روز ماه انتخاب می‌شود.'),
+            DropdownButtonFormField<String>(initialValue:_endMode,decoration:const InputDecoration(labelText:'پایان تکرار'),items:const [DropdownMenuItem(value:'MANUAL',child:Text('تا توقف توسط مدیر')),DropdownMenuItem(value:'DATE',child:Text('تا تاریخ مشخص')),DropdownMenuItem(value:'COUNT',child:Text('تعداد دفعات مشخص'))],onChanged:(v)=>setState(()=>_endMode=v!)),
+            if(_endMode=='DATE')OutlinedButton(onPressed:_pickEnd,child:Text(_endDate==null?'انتخاب تاریخ پایان':'${_endDate!.year}/${_endDate!.month}/${_endDate!.day}')),
+            if(_endMode=='COUNT')TextField(controller:_count,keyboardType:TextInputType.number,decoration:const InputDecoration(labelText:'تعداد کل نوبت‌ها')),
+          ],
+        ],
         if(_errorText!=null)Text(_errorText!,style:TextStyle(color:Theme.of(context).colorScheme.error)),
       ]))),
       actions:[TextButton(onPressed:()=>Navigator.pop(context),child:const Text('انصراف')),FilledButton(onPressed:_submit,child:const Text('ثبت وظیفه'))],
@@ -338,4 +390,53 @@ class _CompleteTaskDialogState extends State<_CompleteTaskDialog>{
     if(_file!=null)ListTile(title:Text(_file!.name),trailing:IconButton(onPressed:_busy?null:()=>setState(()=>_file=null),icon:const Icon(Icons.close))),
     if(_error!=null)Text(_error!),
   ])),actions:[TextButton(onPressed:_busy?null:()=>Navigator.pop(context),child:const Text('انصراف')),FilledButton(onPressed:_busy||(widget.requiredEvidence&&_file==null)?null:()=>Navigator.pop(context,{'note':_note.text.trim(),if(_file!=null)'evidence':{'fileName':_file!.name,'data':base64Encode(_file!.bytes!)}}),child:const Text('ثبت انجام کار'))]);
+}
+
+class _RecurrencesPage extends StatefulWidget {
+ const _RecurrencesPage({required this.request});
+ final ConnectRequest request;
+ @override
+ State<_RecurrencesPage> createState()=>_RecurrencesPageState();
+}
+class _RecurrencesPageState extends State<_RecurrencesPage>{
+ List<Json> _rows=[];
+ bool _busy=false,_failed=false,_more=false;
+ @override
+ void initState(){super.initState();unawaited(_load());}
+ Future<void> _load({bool older=false})async{
+   if(_busy||!mounted)return;
+   setState(()=>_busy=true);
+   try{
+     final result=rows(await widget.request('GET','/connect/recurrences',query:older&&_rows.isNotEmpty?{'before':_rows.last['id'].toString()}:null));
+     if(mounted)setState((){_rows=older?[..._rows,...result]:result;_more=result.length==100;_failed=false;});
+   }catch(_){if(mounted)setState(()=>_failed=true);}
+   finally{if(mounted)setState(()=>_busy=false);}
+ }
+ Future<void> _stop(Json r)async{
+   final ok=await showDialog<bool>(context:context,builder:(ctx)=>AlertDialog(title:const Text('توقف تکرار'),content:const Text('نوبت‌های قبلی و وظایف ایجادشده حفظ می‌شوند. نوبت جدید ایجاد نخواهد شد.'),actions:[TextButton(onPressed:()=>Navigator.pop(ctx,false),child:const Text('انصراف')),FilledButton(onPressed:()=>Navigator.pop(ctx,true),child:const Text('توقف'))]));
+   if(!mounted||ok!=true||_busy)return;
+   setState(()=>_busy=true);
+   try{
+     await widget.request('POST','/connect/recurrences/${r['id']}/stop');
+   }catch(_){if(mounted)ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('توقف تأیید نشد. وضعیت برنامه را بررسی کنید.')));}
+   finally{if(mounted)setState(()=>_busy=false);}
+   if(mounted)await _load();
+ }
+ @override
+ Widget build(BuildContext context)=>Directionality(textDirection:TextDirection.rtl,child:Scaffold(
+   appBar:AppBar(title:const Text('برنامه‌های تکرار'),actions:[IconButton(onPressed:_busy?null:()=>_load(),icon:const Icon(Icons.refresh))]),
+   body:Column(children:[
+     if(_busy)const LinearProgressIndicator(),
+     if(_failed)const ListTile(title:Text('دریافت برنامه‌ها ناموفق بود')),
+     Expanded(child:RefreshIndicator(onRefresh:()=>_load(),child:ListView(physics:const AlwaysScrollableScrollPhysics(),children:[
+       if(_rows.isEmpty&&!_busy&&!_failed)const ListTile(title:Text('برنامه تکراری ثبت نشده است.')),
+       for(final r in _rows)Card(child:ListTile(
+         title:Text((r['template'] as Map)['title'].toString()),
+         subtitle:Text('${recurrenceLabels[r['frequency']]??r['frequency']} ـ ${r['stoppedAt']!=null?'متوقف‌شده':r['nextDueAt']==null?'پایان‌یافته':'فعال'}\nتعداد نوبت‌های ایجادشده: ${r['generatedCount']}\nمهلت نوبت بعدی: ${dateLabel(r['nextDueAt'])}'),
+         trailing:r['stoppedAt']==null&&r['nextDueAt']!=null?TextButton(onPressed:_busy||_failed?null:()=>_stop(r),child:const Text('توقف')):null,
+       )),
+       if(_more)TextButton(onPressed:_busy?null:()=>_load(older:true),child:const Text('نمایش بیشتر')),
+     ]))),
+   ]),
+ ));
 }
