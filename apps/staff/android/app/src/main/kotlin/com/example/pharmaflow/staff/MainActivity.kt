@@ -2,6 +2,7 @@ package com.example.pharmaflow.staff
 
 import android.content.ActivityNotFoundException
 import android.content.Intent
+import android.os.Build
 import androidx.core.content.FileProvider
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
@@ -21,6 +22,22 @@ class MainActivity : FlutterActivity() {
             flutterEngine.dartExecutor.binaryMessenger,
             CHANNEL,
         ).setMethodCallHandler { call, result ->
+            if (call.method == "getAppVersion") {
+                try {
+                    @Suppress("DEPRECATION")
+                    val info = packageManager.getPackageInfo(packageName, 0)
+                    @Suppress("DEPRECATION")
+                    val code = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                        info.longVersionCode
+                    } else {
+                        info.versionCode.toLong()
+                    }
+                    result.success(mapOf("versionName" to info.versionName, "versionCode" to code))
+                } catch (error: Exception) {
+                    result.error("VERSION_READ_FAILED", error.message, null)
+                }
+                return@setMethodCallHandler
+            }
             if (call.method != METHOD_INSTALL_APK) {
                 result.notImplemented()
                 return@setMethodCallHandler

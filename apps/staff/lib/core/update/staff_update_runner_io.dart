@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'staff_android_update_manifest.dart';
+import 'staff_app_version.dart';
 import 'staff_update_downloader.dart';
 import 'staff_update_installer.dart';
 import 'staff_update_service.dart';
@@ -27,6 +28,11 @@ class StaffUpdateRunner {
   }) async {
     if (!isSupported) {
       throw UnsupportedError('In-app APK update is Android-only.');
+    }
+
+    final installed = await StaffAppVersion.read();
+    if (!manifest.updateAvailableFor(installed.versionCode)) {
+      throw StateError('The installed app is already up to date.');
     }
 
     final apkUrl = manifest.apkUrl;

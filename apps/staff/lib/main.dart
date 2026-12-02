@@ -440,13 +440,14 @@ class _StaffHomePageState extends State<StaffHomePage> {
     });
 
     try {
+      final installedVersion = await StaffAppVersion.read();
       final manifest = await _updateRunner.check();
 
       if (!mounted) {
         return;
       }
 
-      if (!manifest.updateAvailableFor(StaffAppVersion.versionCode)) {
+      if (!manifest.updateAvailableFor(installedVersion.versionCode)) {
         if (!silent) {
           ScaffoldMessenger.of(context).showSnackBar(
             const SnackBar(content: Text('نسخه نصب‌شده آخرین نسخه موجود است.')),
@@ -458,7 +459,7 @@ class _StaffHomePageState extends State<StaffHomePage> {
 
       final versionName = manifest.latestVersionName ?? 'نسخه جدید';
 
-      final mandatory = manifest.isMandatoryFor(StaffAppVersion.versionCode);
+      final mandatory = manifest.isMandatoryFor(installedVersion.versionCode);
 
       final accepted = await showDialog<bool>(
         context: context,

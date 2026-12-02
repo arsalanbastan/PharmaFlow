@@ -24,8 +24,8 @@ jobs:
           - app: staff
             name: Staff
             package: com.example.pharmaflow.staff
-            version: '1.0.6'
-            code: '11'
+            version: '1.0.7'
+            code: '12'
     env:
       PHARMAFLOW_UNSIGNED_CI: '1'
       APP_DIR: apps/${{ matrix.app }}
