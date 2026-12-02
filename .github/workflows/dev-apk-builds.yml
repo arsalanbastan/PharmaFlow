@@ -1,0 +1,91 @@
+name: PharmaFlow Dev APK builds
+on:
+  push:
+    branches: [feature/pharmaflow-connect]
+    paths:
+      - '.github/workflows/dev-apk-builds.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: dev-apk-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  apk:
+    if: github.ref == 'refs/heads/feature/pharmaflow-connect'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - app: mobile
+            name: Manager
+            package: com.example.pharmaflow.dev
+          - app: staff
+            name: Staff
+            package: com.example.pharmaflow.staff.dev
+    env:
+      TEST_API_BASE_URL: ${{ vars.PHARMAFLOW_TEST_API_BASE_URL }}
+      DEV_PACKAGE: ${{ matrix.package }}
+      APP_DIR: apps/${{ matrix.app }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate isolated test API and Firebase configuration
+        env:
+          FIREBASE_CONFIG: ${{ secrets.PHARMAFLOW_FIREBASE_ANDROID_JSON }}
+        run: |
+          python3 - <<'PY'
+          import json, os, sys
+          from pathlib import Path
+          from urllib.parse import urlsplit
+          url = os.environ.get('TEST_API_BASE_URL', '')
+          u = urlsplit(url)
+          if (not url or url != url.strip() or u.scheme != 'https' or not u.hostname
+              or u.hostname.rstrip('.').lower() == 'naughty-haslett-zvtszb2yr.liara.run'
+              or u.path != '/api/v1' or u.query or u.fragment or u.username or u.password):
+              sys.exit('Set PHARMAFLOW_TEST_API_BASE_URL to a separate HTTPS test backend ending in /api/v1 (not production).')
+          try:
+              cfg = json.loads(os.environ.get('FIREBASE_CONFIG', ''))
+              assert cfg['project_info']['project_id'] == 'pharmaflow-f1e1a'
+              assert any(c['client_info']['android_client_info']['package_name'] == os.environ['DEV_PACKAGE'] for c in cfg['client'])
+          except (ValueError, KeyError, TypeError, AssertionError):
+              sys.exit('Configure PHARMAFLOW_FIREBASE_ANDROID_JSON with the Firebase JSON for both dev packages.')
+          dest = Path(os.environ['APP_DIR']) / 'android/app/google-services.json'
+          dest.write_text(json.dumps(cfg), encoding='utf-8')
+          print('DEV_BUILD_CONFIG_VALID=YES')
+          PY
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.44.7'
+          channel: stable
+          cache: true
+      - name: Build debug APK
+        working-directory: apps/${{ matrix.app }}
+        run: |
+          flutter pub get
+          flutter build apk --debug --dart-define="PHARMAFLOW_API_BASE_URL=$TEST_API_BASE_URL"
+      - name: Verify application ID and prepare artifact
+        run: |
+          set -euo pipefail
+          APK="$APP_DIR/build/app/outputs/flutter-apk/app-debug.apk"
+          test -s "$APK"
+          AAPT="$(find "$ANDROID_HOME/build-tools" -type f -name aapt | sort -V | tail -n 1)"
+          test -x "$AAPT"
+          ACTUAL="$("$AAPT" dump badging "$APK" | sed -n "s/^package: name='\([^']*\)'.*/\1/p")"
+          test "$ACTUAL" = "$DEV_PACKAGE"
+          mkdir -p dev-artifacts
+          cp "$APK" "dev-artifacts/PharmaFlow_${{ matrix.name }}_Dev.apk"
+          cd dev-artifacts
+          sha256sum *.apk > SHA256SUMS.txt
+          echo "DEV_PACKAGE_VERIFIED=$ACTUAL"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PharmaFlow_${{ matrix.name }}_Dev
+          path: dev-artifacts/
+          if-no-files-found: error
+          retention-days: 7
