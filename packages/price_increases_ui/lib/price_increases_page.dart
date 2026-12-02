@@ -75,6 +75,7 @@ class PriceIncreasesPage extends StatefulWidget {
     this.canConfirm = true,
     required this.pickDate,
     this.openCreate = false,
+    this.initialNoticeId,
     this.readImage,
   });
   final PriceIncreaseRequest request;
@@ -82,6 +83,7 @@ class PriceIncreasesPage extends StatefulWidget {
   final bool canConfirm;
   final PriceDatePicker pickDate;
   final bool openCreate;
+  final String? initialNoticeId;
   final Future<Map<String, dynamic>?> Function(BuildContext, Uint8List)?
   readImage;
   @override
@@ -129,6 +131,7 @@ class _PriceIncreasesPageState extends State<PriceIncreasesPage> {
           'from': normalizePriceInput(_from.text),
           'to': normalizePriceInput(_to.text),
           'page': '$_page',
+          if(widget.initialNoticeId!=null) 'noticeId':widget.initialNoticeId!,
         },
       ).query;
       final data = await widget.request('/price-increases?$query', null);
