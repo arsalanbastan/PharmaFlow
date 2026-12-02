@@ -41,6 +41,7 @@ describe('Price increases', () => {
   beforeEach(() => {
     tx = {
       $queryRaw: jest.fn().mockResolvedValue([]),
+      connectConversation: {findUnique: jest.fn().mockResolvedValue(null)},
       priceIncrease: {
         create: jest
           .fn()
