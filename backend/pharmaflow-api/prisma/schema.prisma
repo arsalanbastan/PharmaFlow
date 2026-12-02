@@ -735,6 +735,7 @@ model PriceIncrease {
   cancellationReason String?
   confirmations PriceIncreaseConfirmation[]
   attachments PriceIncreaseAttachment[]
+  connectMessage ConnectMessage?
   @@index([effectiveDate, createdAt])
   @@index([normalizedProductName])
   @@map("price_increases")
@@ -886,6 +887,8 @@ model ConnectMessage {
   editedAt DateTime?
   deletedAt DateTime?
   forwarded Boolean @default(false)
+  priceIncreaseId String? @unique @db.Uuid
+  priceIncrease PriceIncrease? @relation(fields:[priceIncreaseId],references:[id],onDelete:Restrict)
   reactions ConnectReaction[]
   receipts ConnectReadReceipt[]
   createdAt DateTime @default(now())
