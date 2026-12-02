@@ -28,3 +28,11 @@ export class CompleteConnectTaskDto {
   @IsOptional() @ValidateNested() @Type(()=>TaskEvidenceDto) evidence?: TaskEvidenceDto;
   @IsOptional() @IsString() @MaxLength(2000) note?: string;
 }
+
+export class CreateConnectRecurrenceDto extends CreateConnectTaskDto {
+  @IsIn(['DAILY','WEEKLY','MONTHLY']) frequency!: string;
+  @IsArray() @ArrayMaxSize(7) @ArrayUnique() @IsInt({each:true}) @Min(0,{each:true}) @Max(6,{each:true}) weekdays!: number[];
+  @IsOptional() @IsInt() @Min(1) @Max(31) monthDay?: number;
+  @IsOptional() @IsISO8601({strict:true,strictSeparator:true}) endAt?: string;
+  @IsOptional() @IsInt() @Min(1) @Max(10000) maxOccurrences?: number;
+}
