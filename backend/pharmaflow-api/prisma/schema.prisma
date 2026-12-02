@@ -942,6 +942,10 @@ model ConnectTask {
   approvedAt DateTime?
   approvedById String? @db.Uuid
   assignments ConnectTaskAssignment[]
+  recurrenceId String? @db.Uuid
+  occurrenceAt DateTime?
+  recurrence ConnectTaskRecurrence? @relation(fields:[recurrenceId],references:[id],onDelete:Restrict)
+  @@unique([recurrenceId,occurrenceAt])
   @@index([dueAt])
   @@index([creatorId,createdAt])
   @@map("connect_tasks")
@@ -960,4 +964,25 @@ model ConnectTaskAssignment {
   @@id([taskId,userId])
   @@index([userId,completedAt])
   @@map("connect_task_assignments")
+}
+
+model ConnectTaskRecurrence {
+  id String @id @db.Uuid
+  creatorId String @db.Uuid
+  template Json
+  frequency String
+  weekdays Int[]
+  monthDay Int?
+  firstDueAt DateTime
+  nextDueAt DateTime?
+  nextCreateAt DateTime?
+  endAt DateTime?
+  maxOccurrences Int?
+  generatedCount Int @default(0)
+  stoppedAt DateTime?
+  createdAt DateTime @default(now())
+  requestHash String @db.VarChar(64)
+  tasks ConnectTask[]
+  @@index([stoppedAt,nextCreateAt])
+  @@map("connect_task_recurrences")
 }
