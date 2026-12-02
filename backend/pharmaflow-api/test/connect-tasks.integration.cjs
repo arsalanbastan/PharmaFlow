@@ -20,6 +20,10 @@ async function run(){
  assert.equal((await svc.create(manager,{...dto,userIds:[b.userId,a.userId]})).id,dto.id);
  await assert.rejects(()=>svc.create(manager,{...dto,title:'changed'}),e=>e.getStatus()===409);
  assert.equal((await svc.list(c)).length,0);
+ assert.equal((await svc.detail(a,dto.id)).assignments.length,1);
+ assert.equal((await svc.detail(manager,dto.id)).assignments.length,2);
+ await assert.rejects(()=>svc.detail(c,dto.id),e=>e.getStatus()===404);
+ await assert.rejects(()=>svc.detail(a,randomUUID()),e=>e.getStatus()===404);
  assert.equal((await svc.list(a)).find(t=>t.id===dto.id).assignments.length,1);
  await assert.rejects(()=>svc.complete(c,dto.id),e=>e.getStatus()===404);
  await assert.rejects(()=>svc.approve(manager,dto.id),e=>e.getStatus()===409);
@@ -29,6 +33,7 @@ async function run(){
  await assert.rejects(()=>svc.approve(a,dto.id),e=>e.getStatus()===403);
  assert.equal((await svc.approve(manager,dto.id)).status,'COMPLETED');
  assert.equal((await svc.approve(manager,dto.id)).status,'COMPLETED');
+ assert.equal((await svc.detail(a,dto.id)).status,'COMPLETED');
  await assert.rejects(()=>svc.cancel(manager,dto.id),e=>e.getStatus()===409);
  const any={...dto,id:randomUUID(),completionMode:'ANY',requiresApproval:false};
  await svc.create(manager,any);
@@ -51,6 +56,8 @@ async function run(){
  const edit={...proof,title:'edited',revision:0,userIds:[b.userId]};
  await assert.rejects(()=>svc.edit(a,proof.id,edit),e=>e.getStatus()===403);
  assert.equal((await svc.edit(manager,proof.id,edit)).revision,1);
+ await assert.rejects(()=>svc.detail(a,proof.id),e=>e.getStatus()===404);
+ assert.equal((await svc.detail(b,proof.id)).revision,1);
  await assert.rejects(()=>svc.edit(manager,proof.id,edit),e=>e.getStatus()===409);
  await assert.rejects(()=>svc.complete(a,proof.id,'old',0),e=>e.getStatus()===404);
  await assert.rejects(()=>svc.complete(b,proof.id,'old',0),e=>e.getStatus()===409);

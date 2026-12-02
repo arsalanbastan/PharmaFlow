@@ -14,6 +14,8 @@ export class ConnectTaskController {
   constructor(private readonly service:ConnectTaskService) {}
   @Header('Cache-Control','no-store') @Get()
   list(@CurrentUser() actor:AuthPrincipal,@Query('before',new ParseUUIDPipe({optional:true})) before?:string) {return this.service.list(actor,before);}
+  @Header('Cache-Control','no-store') @Get(':id')
+  detail(@CurrentUser() actor:AuthPrincipal,@Param('id',ParseUUIDPipe) id:string) {return this.service.detail(actor,id);}
   @Roles('MANAGER') @Header('Cache-Control','no-store') @Post()
   create(@CurrentUser() actor:AuthPrincipal,@Body() dto:CreateConnectTaskDto) {return this.service.create(actor,dto);}
   @Roles('MANAGER') @Header('Cache-Control','no-store') @Put(':id')

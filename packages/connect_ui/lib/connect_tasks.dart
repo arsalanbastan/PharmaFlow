@@ -33,7 +33,8 @@ String dateLabel(dynamic value) {
 }
 
 class ConnectTasks extends StatefulWidget {
-  const ConnectTasks({super.key,required this.request,required this.manager,required this.userId});
+  const ConnectTasks({super.key,required this.request,required this.manager,required this.userId,this.initialTaskId});
+  final String? initialTaskId;
   final ConnectRequest request;
   final bool manager;
   final String userId;
@@ -50,6 +51,7 @@ class _ConnectTasksState extends State<ConnectTasks> {
   @override
   void initState(){
     super.initState();
+    if(widget.initialTaskId!=null) _filter='ALL';
     unawaited(_load());
     _timer=Timer.periodic(const Duration(seconds:20),(_){if(mounted && WidgetsBinding.instance.lifecycleState==AppLifecycleState.resumed && !_working) unawaited(_load());});
   }
@@ -60,6 +62,11 @@ class _ConnectTasksState extends State<ConnectTasks> {
     setState(()=>_loading=true);
     try{
       // Refresh all loaded pages to avoid stale completed/canceled entries.
+      if(widget.initialTaskId!=null){
+        final task=Json.from(await widget.request('GET','/connect/tasks/${widget.initialTaskId}') as Map);
+        if(mounted)setState((){_items=[task];_failed=false;_hasMore=false;});
+        return;
+      }
       final result=<Json>[];
       String? cursor=older?_cursor:null;
       final pages=older?1:max(1,(_items.length/100).ceil());
@@ -75,7 +82,7 @@ class _ConnectTasksState extends State<ConnectTasks> {
         final merged=<String,Json>{if(older) for(final t in _items)t['id'].toString():t,for(final t in result)t['id'].toString():t};
         _items=merged.values.toList();_cursor=cursor;_hasMore=page.length==100;_failed=false;
       });
-    }catch(_){if(mounted)setState(()=>_failed=true);}
+    }catch(_){if(mounted)setState((){_failed=true;if(widget.initialTaskId!=null)_items=[];});}
     finally{if(mounted)setState(()=>_loading=false);}
   }
   void _error(String message){if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(message)));}
@@ -168,13 +175,13 @@ class _ConnectTasksState extends State<ConnectTasks> {
       Padding(padding:const EdgeInsets.symmetric(horizontal:8,vertical:4),child:Row(children:[
         Expanded(child:Text(widget.manager?'مدیریت وظایف':'وظایف من',style:Theme.of(context).textTheme.titleMedium)),
         IconButton(tooltip:'به‌روزرسانی وظایف',onPressed:_loading?null:()=>_load(),icon:const Icon(Icons.refresh)),
-        if(widget.manager) FilledButton.icon(onPressed:_working?null:_create,icon:const Icon(Icons.add_task),label:Text(_pendingCreate==null?'وظیفه جدید':'تلاش مجدد ثبت')),
+        if(widget.manager&&widget.initialTaskId==null) FilledButton.icon(onPressed:_working?null:_create,icon:const Icon(Icons.add_task),label:Text(_pendingCreate==null?'وظیفه جدید':'تلاش مجدد ثبت')),
       ])),
-      if(widget.manager) Wrap(spacing:8,children:[
+      if(widget.manager&&widget.initialTaskId==null) Wrap(spacing:8,children:[
         TextButton.icon(onPressed:_working?null:_recurrences,icon:const Icon(Icons.repeat),label:const Text('برنامه‌های تکرار')),
         TextButton.icon(onPressed:_working?null:_report,icon:const Icon(Icons.bar_chart),label:const Text('گزارش عملکرد')),
       ]),
-      SingleChildScrollView(scrollDirection:Axis.horizontal,child:Row(children:[
+      if(widget.initialTaskId==null) SingleChildScrollView(scrollDirection:Axis.horizontal,child:Row(children:[
         for(final e in {'OPEN':'باز','OVERDUE':'عقب‌افتاده','AWAITING_APPROVAL':'تأیید مدیر','COMPLETED':'انجام‌شده','ALL':'همه'}.entries)
           Padding(padding:const EdgeInsets.symmetric(horizontal:3),child:ChoiceChip(label:Text(e.value),selected:_filter==e.key,onSelected:(_)=>setState(()=>_filter=e.key))),
       ])),

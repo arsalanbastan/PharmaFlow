@@ -26,7 +26,8 @@ String _messageId() {
 typedef ConnectRequest = Future<dynamic> Function(String method, String path, {Object? body, Map<String,String>? query});
 
 class ConnectView extends StatefulWidget {
-  const ConnectView({super.key, required this.request, required this.userId, required this.manager,this.openPriceNotice,this.initialMessageId});
+  const ConnectView({super.key, required this.request, required this.userId, required this.manager,this.openPriceNotice,this.initialMessageId,this.initialTaskId});
+  final String? initialTaskId;
   final String? initialMessageId;
   final ConnectRequest request;
   final String userId;
@@ -202,6 +203,10 @@ class _ConnectPageState extends State<ConnectView> {
   @override
   Widget build(BuildContext context) {
     final me = widget.userId;
+    if(widget.initialTaskId!=null) {
+      return Scaffold(appBar:AppBar(title:const Text('جزئیات وظیفه')),
+        body:ConnectTasks(request:_request,manager:widget.manager,userId:me,initialTaskId:widget.initialTaskId));
+    }
     if (_notificationConversation != null) {
       return FutureBuilder<_Json>(
         future: _notificationConversation,

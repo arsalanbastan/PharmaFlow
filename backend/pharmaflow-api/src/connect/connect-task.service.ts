@@ -42,6 +42,12 @@ export class ConnectTaskService {
       canEdit:actor.role==='MANAGER' && !t.canceledAt && !assignments.some(a=>a.completedAt),
       canComplete:!t.canceledAt && !this.finished(t) && !!mine && !mine.completedAt};
   }
+  async detail(actor:AuthPrincipal,id:string) {
+    const where:Prisma.ConnectTaskWhereInput=actor.role==='MANAGER'?{}:{assignments:{some:{userId:actor.userId}}};
+    const task=await this.db.connectTask.findFirst({where:{...where,id},include:{assignments:true}});
+    if(!task) throw new NotFoundException();
+    return this.view(task,actor);
+  }
   async list(actor:AuthPrincipal,before?:string) {
     const where:Prisma.ConnectTaskWhereInput=actor.role==='MANAGER'?{}:{assignments:{some:{userId:actor.userId}}};
     if(before) {

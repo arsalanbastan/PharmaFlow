@@ -267,14 +267,19 @@ class _StaffHomePageState extends State<StaffHomePage> {
   }
 
   final Set<String> _openPushMessages = {};
+  static const _taskPushTypes={'CONNECT_TASK_CREATED','CONNECT_TASK_REMINDER','CONNECT_TASK_OVERDUE','CONNECT_TASK_COMPLETED','CONNECT_TASK_APPROVED'};
   void _openChatNotification(RemoteMessage message) {
-    if (!mounted || _loggingOut || message.data['type']!='CONNECT_MESSAGE') return;
-    final id = message.data['messageId'];
+    if (!mounted || _loggingOut) return;
+    final type=message.data['type'];
+    final isTask=_taskPushTypes.contains(type);
+    if(type!='CONNECT_MESSAGE'&&!isTask)return;
+    final id = message.data[isTask?'taskId':'messageId'];
     if (id is! String || !RegExp(r'^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$',caseSensitive:false).hasMatch(id)) return;
-    if (!_openPushMessages.add(id)) return;
+    final key='${isTask?'task':'message'}:$id';
+    if (!_openPushMessages.add(key)) return;
     unawaited(Navigator.of(context).push<void>(MaterialPageRoute<void>(
-      builder: (_) => StaffConnectPage(user: widget.user, initialMessageId: id),
-    )).whenComplete(() { _openPushMessages.remove(id); }));
+      builder: (_) => StaffConnectPage(user: widget.user, initialMessageId: isTask?null:id, initialTaskId:isTask?id:null),
+    )).whenComplete(() { _openPushMessages.remove(key); }));
   }
 
   Future<void> _startPush() async {
@@ -299,8 +304,8 @@ class _StaffHomePageState extends State<StaffHomePage> {
       _pushTokens=messaging.onTokenRefresh.listen((token)=>unawaited(_registerPushToken(token)));
       _pushOpened=FirebaseMessaging.onMessageOpenedApp.listen(_openChatNotification);
       _pushForeground=FirebaseMessaging.onMessage.listen((message){
-        if(!mounted || _loggingOut || message.data['type']!='CONNECT_MESSAGE') return;
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:const Text('پیام جدید در گفتگوها'),action:SnackBarAction(label:'گفتگوها',onPressed:()=>_openChatNotification(message))));
+        if(!mounted || _loggingOut || (message.data['type']!='CONNECT_MESSAGE'&&!_taskPushTypes.contains(message.data['type']))) return;
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(_taskPushTypes.contains(message.data['type'])?'اعلان جدید وظیفه':'پیام جدید در گفتگوها'),action:SnackBarAction(label:'مشاهده',onPressed:()=>_openChatNotification(message))));
       });
       final token=await messaging.getToken();
       if(token!=null) await _registerPushToken(token);
