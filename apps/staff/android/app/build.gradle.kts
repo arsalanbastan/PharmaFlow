@@ -12,13 +12,16 @@ plugins {
 if (file("google-services.json").exists() || file("src/release/google-services.json").exists()) {
     apply(plugin = "com.google.gms.google-services")
 }
+// Explicit CI-only opt-in; local release builds still require the real keystore.
+val unsignedCiBuild = System.getenv("PHARMAFLOW_UNSIGNED_CI") == "1" &&
+    System.getenv("GITHUB_ACTIONS") == "true"
 val keystoreProperties = Properties()
 val keystorePropertiesFile = rootProject.file("key.properties")
 
 val hasReleaseKeystore = keystorePropertiesFile.exists()
 if (hasReleaseKeystore) {
     keystoreProperties.load(FileInputStream(keystorePropertiesFile))
-} else if (gradle.startParameter.taskNames.any { it.contains("Release", ignoreCase = true) }) {
+} else if (gradle.startParameter.taskNames.any { it.contains("Release", ignoreCase = true) } && !unsignedCiBuild) {
     throw GradleException("android/key.properties is required for PharmaFlow release signing.")
 }
 android {

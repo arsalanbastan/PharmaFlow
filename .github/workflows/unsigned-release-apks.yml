@@ -1,0 +1,91 @@
+name: PharmaFlow unsigned release APKs
+on:
+  push:
+    branches: [feature/pharmaflow-connect]
+    paths:
+      - '.github/workflows/unsigned-release-apks.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  release:
+    if: github.ref == 'refs/heads/feature/pharmaflow-connect'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - app: mobile
+            name: Manager
+            package: com.example.pharmaflow
+            version: '1.0.27'
+            code: '28'
+          - app: staff
+            name: Staff
+            package: com.example.pharmaflow.staff
+            version: '1.0.6'
+            code: '11'
+    env:
+      PHARMAFLOW_UNSIGNED_CI: '1'
+      APP_DIR: apps/${{ matrix.app }}
+      APK_PACKAGE: ${{ matrix.package }}
+      APK_VERSION: ${{ matrix.version }}
+      APK_CODE: ${{ matrix.code }}
+      API_BASE_URL: https://naughty-haslett-zvtszb2yr.liara.run/api/v1
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure Firebase
+        env:
+          FIREBASE_CONFIG: ${{ secrets.PHARMAFLOW_FIREBASE_ANDROID_JSON }}
+        run: |
+          python3 - <<'PY'
+          import json, os
+          from pathlib import Path
+          cfg = json.loads(os.environ['FIREBASE_CONFIG'])
+          assert cfg['project_info']['project_id'] == 'pharmaflow-f1e1a'
+          assert any(c['client_info']['android_client_info']['package_name'] == os.environ['APK_PACKAGE'] for c in cfg['client'])
+          dest = Path(os.environ['APP_DIR']) / 'android/app/google-services.json'
+          dest.write_text(json.dumps(cfg), encoding='utf-8')
+          assert not (Path(os.environ['APP_DIR']) / 'android/key.properties').exists()
+          PY
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.44.7'
+          channel: stable
+          cache: true
+      - name: Build unsigned release
+        working-directory: apps/${{ matrix.app }}
+        run: |
+          flutter pub get
+          flutter build apk --release --build-name="$APK_VERSION" --build-number="$APK_CODE" --dart-define="PHARMAFLOW_API_BASE_URL=$API_BASE_URL"
+      - name: Verify unsigned APK and metadata
+        run: |
+          set -euo pipefail
+          APK="$APP_DIR/build/app/outputs/flutter-apk/app-release.apk"
+          test -s "$APK"
+          AAPT="$(find "$ANDROID_HOME/build-tools" -type f -name aapt | sort -V | tail -n 1)"
+          SIGNER="$(dirname "$AAPT")/apksigner"
+          META="$("$AAPT" dump badging "$APK" | head -n 1)"
+          echo "$META"
+          [[ "$META" == *"name='$APK_PACKAGE'"* ]]
+          [[ "$META" == *"versionCode='$APK_CODE'"* ]]
+          [[ "$META" == *"versionName='$APK_VERSION'"* ]]
+          if "$SIGNER" verify "$APK"; then
+            echo "Unexpected signed artifact"; exit 1
+          fi
+          mkdir -p unsigned-artifacts
+          cp "$APK" "unsigned-artifacts/PharmaFlow_${{ matrix.name }}_UNSIGNED.apk"
+          cd unsigned-artifacts
+          sha256sum *.apk > SHA256SUMS.txt
+          echo "$GITHUB_SHA" > SOURCE_COMMIT.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PharmaFlow_${{ matrix.name }}_UNSIGNED
+          path: unsigned-artifacts/
+          if-no-files-found: error
+          retention-days: 7
