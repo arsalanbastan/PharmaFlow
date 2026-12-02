@@ -1,3 +1,4 @@
+import '../price_increases/staff_price_increases_page.dart';
 import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
@@ -37,5 +38,6 @@ class _StaffConnectPageState extends State<StaffConnectPage> {
 
   @override
   Widget build(BuildContext context) => ConnectView(userId: widget.user.userId,
-    manager: widget.user.role == 'MANAGER', request: _request);
+    manager: widget.user.role == 'MANAGER', request: _request,
+    openPriceNotice:(ctx,id) async { await Navigator.of(ctx).push(MaterialPageRoute<void>(builder:(_)=>Scaffold(appBar:AppBar(title:const Text('اطلاعیه افزایش قیمت')),body:StaffPriceIncreasesPage(canConfirm:widget.user.isStaff,initialNoticeId:id)))); });
 }
