@@ -26,12 +26,12 @@ jobs:
             name: Staff
             package: com.example.pharmaflow.staff.dev
     env:
-      TEST_API_BASE_URL: ${{ vars.PHARMAFLOW_TEST_API_BASE_URL }}
+      TEST_API_BASE_URL: https://naughty-haslett-zvtszb2yr.liara.run/api/v1
       DEV_PACKAGE: ${{ matrix.package }}
       APP_DIR: apps/${{ matrix.app }}
     steps:
       - uses: actions/checkout@v4
-      - name: Validate isolated test API and Firebase configuration
+      - name: Validate approved shared API and Firebase configuration
         env:
           FIREBASE_CONFIG: ${{ secrets.PHARMAFLOW_FIREBASE_ANDROID_JSON }}
         run: |
@@ -41,10 +41,10 @@ jobs:
           from urllib.parse import urlsplit
           url = os.environ.get('TEST_API_BASE_URL', '')
           u = urlsplit(url)
-          if (not url or url != url.strip() or u.scheme != 'https' or not u.hostname
-              or u.hostname.rstrip('.').lower() == 'naughty-haslett-zvtszb2yr.liara.run'
-              or u.path != '/api/v1' or u.query or u.fragment or u.username or u.password):
-              sys.exit('Set PHARMAFLOW_TEST_API_BASE_URL to a separate HTTPS test backend ending in /api/v1 (not production).')
+          # Owner explicitly approved using the existing backend and database.
+          if url != 'https://naughty-haslett-zvtszb2yr.liara.run/api/v1':
+              sys.exit('Unexpected API endpoint for the approved shared-backend dev build.')
+          print('WARNING: DEV APK uses the production API and live database.')
           try:
               cfg = json.loads(os.environ.get('FIREBASE_CONFIG', ''))
               assert cfg['project_info']['project_id'] == 'pharmaflow-f1e1a'
