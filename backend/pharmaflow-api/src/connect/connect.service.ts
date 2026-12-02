@@ -153,12 +153,16 @@ export class ConnectService {
         ...(cursor ? { cursor: { id: cursor.id }, skip: 1 } : {}),
         orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], take: 50,
         select: { ...messageFields, attachment: { select: attachmentFields }, receipts:{select:{userId:true}} } });
+      const replyIds = [...new Set(rows.flatMap(m => m.replyToId ? [m.replyToId] : []))];
+      const replies = replyIds.length ? await tx.connectMessage.findMany({where:{conversationId:id,id:{in:replyIds},deletedAt:null},select:{id:true,body:true,sender:{select:publicUser},attachment:{select:attachmentFields}}}) : [];
+      const replyMap = new Map(replies.map(m => [m.id,m]));
       const members = await tx.connectMember.findMany({where:{conversationId:id,user:{isActive:true}},select:{userId:true}});
       return rows.map(({receipts,...m}) => {
         const peers=members.filter(u=>u.userId!==m.sender.id);
         const readers=new Set(receipts.map(r=>r.userId));
         const readCount=peers.filter(u=>readers.has(u.userId)).length;
         return {...(m.deletedAt?{...m,attachment:null,reactions:[],body:''}:m),
+          replyTo: !m.deletedAt && m.replyToId ? replyMap.get(m.replyToId) ?? null : null,
           readCount:m.sender.id===actor.userId?readCount:undefined,
           recipientCount:m.sender.id===actor.userId?peers.length:undefined};
       });
@@ -289,17 +293,28 @@ export class ConnectService {
       return {id:messageId};
     });
   }
-  forward(actor: AuthPrincipal, id: string, messageId: string, dto: ForwardDto) {
-    return this.tx(async tx => {
+  async forward(actor: AuthPrincipal, id: string, messageId: string, dto: ForwardDto) {
+    const check = async (tx: Prisma.TransactionClient) => {
       const m = await this.target(tx, actor, id, messageId);
-      if (m.deletedAt || m.attachment || m.priceIncreaseId) throw new BadRequestException('Only active text messages can be forwarded');
+      if (m.deletedAt || m.priceIncreaseId) throw new BadRequestException('Only active regular messages can be forwarded');
       if (!(await this.membership(tx, actor, dto.destinationId)).canSend) throw new ForbiddenException();
-      const existing = await tx.connectMessage.findUnique({where:{id:dto.id}});
-      if (existing) {
-        if (existing.senderId!==actor.userId || existing.conversationId!==dto.destinationId || existing.body!==m.body || !existing.forwarded || existing.deletedAt) throw new ConflictException();
-        return {id:existing.id};
-      }
-      const created=await tx.connectMessage.create({data:{id:dto.id,conversationId:dto.destinationId,senderId:actor.userId,body:m.body,forwarded:true},select:{id:true}});
+      const storageKey = m.attachment ? ['connect', dto.destinationId, dto.id, createHash('sha256').update(m.attachment.storageKey).digest('hex')].join('/') : null;
+      const existing = await tx.connectMessage.findUnique({where:{id:dto.id},include:{attachment:true}});
+      if (existing && (existing.senderId!==actor.userId || existing.conversationId!==dto.destinationId || existing.body!==m.body || !existing.forwarded || existing.deletedAt || (existing.attachment?.storageKey ?? null)!==storageKey)) throw new ConflictException();
+      return {m,storageKey,existing};
+    };
+    const initial = await this.tx(check);
+    if (initial.existing) return {id:initial.existing.id};
+    if (initial.m.attachment && initial.storageKey) {
+      const bytes = await this.storage.get(initial.m.attachment.storageKey,initial.m.attachment.fileSize);
+      await this.storage.put(initial.storageKey,bytes);
+    }
+    return this.tx(async tx => {
+      const {m,storageKey,existing} = await check(tx);
+      if (existing) return {id:existing.id};
+      if (storageKey!==initial.storageKey || m.body!==initial.m.body) throw new ConflictException('Source changed');
+      const created=await tx.connectMessage.create({data:{id:dto.id,conversationId:dto.destinationId,senderId:actor.userId,body:m.body,forwarded:true,
+        ...(m.attachment && storageKey ? {attachment:{create:{fileName:m.attachment.fileName,fileSize:m.attachment.fileSize,mimeType:m.attachment.mimeType,storageKey}}} : {})},select:{id:true}});
       await this.enqueueChatPush(tx,created.id);
       return created;
     });

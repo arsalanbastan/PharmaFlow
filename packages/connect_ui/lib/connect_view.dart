@@ -478,6 +478,37 @@ class _ConversationPageState extends State<_ConversationPage> {
     return bytes;
   }
 
+  bool _isImage(_Json message) => message['attachment'] is Map && (message['attachment'] as Map)['mimeType'].toString().startsWith('image/');
+
+  String _summary(Map message) {
+    final body = (message['body'] ?? '').toString();
+    if (body.isNotEmpty) return body;
+    final attachment = message['attachment'];
+    if (attachment is Map) return (attachment['mimeType'].toString().startsWith('image/') ? 'عکس: ' : 'فایل: ') + attachment['fileName'].toString();
+    return 'پیام';
+  }
+
+  Future<void> _saveMedia(_Json message, Uint8List bytes) async {
+    final name = (message['attachment'] as Map)['fileName'].toString();
+    try {
+      final path = await FilePicker.platform.saveFile(dialogTitle: 'ذخیره فایل', fileName: name, bytes: bytes);
+      if (path != null) _mediaError('فایل ذخیره شد.');
+    } catch (_) { _mediaError('ذخیره فایل ناموفق بود.'); }
+  }
+
+  Future<void> _shareMedia(_Json message, Uint8List bytes) async {
+    final attachment = message['attachment'] as Map;
+    final name = attachment['fileName'].toString();
+    try {
+      final box = context.findRenderObject() as RenderBox?;
+      await SharePlus.instance.share(ShareParams(
+        files: [XFile.fromData(bytes, mimeType: attachment['mimeType'].toString(), name: name)],
+        fileNameOverrides: [name],
+        sharePositionOrigin: box == null ? null : box.localToGlobal(Offset.zero) & box.size,
+      ));
+    } catch (_) { _mediaError('اشتراک‌گذاری فایل ناموفق بود.'); }
+  }
+
   Future<void> _preview(_Json message) async {
     if (_downloading) return;
     setState(() => _downloading = true);
@@ -489,6 +520,17 @@ class _ConversationPageState extends State<_ConversationPage> {
         _previews.clear();
         _previews[id] = bytes;
       });
+      await Navigator.of(context).push(MaterialPageRoute<void>(builder: (ctx) => Scaffold(
+        backgroundColor: Colors.black,
+        appBar: AppBar(backgroundColor: Colors.black, foregroundColor: Colors.white,
+          title: Text((message['attachment'] as Map)['fileName'].toString(), overflow: TextOverflow.ellipsis),
+          actions: [
+            IconButton(tooltip: 'دانلود', icon: const Icon(Icons.download), onPressed: () => _saveMedia(message, bytes)),
+            IconButton(tooltip: 'اشتراک‌گذاری', icon: const Icon(Icons.share), onPressed: () => _shareMedia(message, bytes)),
+          ]),
+        body: SafeArea(child: Center(child: InteractiveViewer(minScale: 1, maxScale: 5,
+          child: Image.memory(bytes, fit: BoxFit.contain, errorBuilder: (_,error,stack) => const Text('تصویر قابل نمایش نیست', style: TextStyle(color: Colors.white)))))),
+      )));
     } catch (_) { _mediaError('نمایش عکس ناموفق بود.'); }
     finally { if (mounted) setState(() => _downloading = false); }
   }
@@ -537,17 +579,9 @@ class _ConversationPageState extends State<_ConversationPage> {
     if (_downloading) return;
     setState(() => _downloading = true);
     try {
-      final result = _Json.from(await widget.request('GET', '$_filePath/${message['id']}') as Map);
-      final bytes = base64Decode(result['data'] as String);
-      if (bytes.length > 5242880 || bytes.length != (message['attachment'] as Map)['fileSize']) throw StateError('Invalid file size');
+      final bytes = await _fetchMedia(message);
       if (!mounted) return;
-      final fileName = result['fileName'].toString();
-      final box = context.findRenderObject() as RenderBox?;
-      await SharePlus.instance.share(ShareParams(
-        files: [XFile.fromData(bytes, mimeType: 'application/octet-stream', name: fileName)],
-        fileNameOverrides: [fileName],
-        sharePositionOrigin: box == null ? null : box.localToGlobal(Offset.zero) & box.size,
-      ));
+      await _saveMedia(message, bytes);
     } catch (_) {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('دریافت یا اشتراک فایل ناموفق بود.')));
     } finally { if (mounted) setState(() => _downloading = false); }
@@ -559,7 +593,7 @@ class _ConversationPageState extends State<_ConversationPage> {
       Wrap(children:[for(final emoji in ['👍','❤️','😂','😮','🙏','✅']) TextButton(onPressed:()=>Navigator.pop(ctx,'emoji:$emoji'),child:Text(emoji,style:const TextStyle(fontSize:24)))]),
       ListTile(leading:const Icon(Icons.reply),title:const Text('پاسخ'),onTap:()=>Navigator.pop(ctx,'reply')),
       ListTile(leading:const Icon(Icons.copy),title:const Text('کپی متن'),onTap:()=>Navigator.pop(ctx,'copy')),
-      if(m['attachment']==null && m['priceIncreaseId']==null) ListTile(leading:const Icon(Icons.forward),title:const Text('فوروارد'),onTap:()=>Navigator.pop(ctx,'forward')),
+      if(m['priceIncreaseId']==null) ListTile(leading:const Icon(Icons.forward),title:const Text('فوروارد'),onTap:()=>Navigator.pop(ctx,'forward')),
       ListTile(title:const Text('حذف واکنش من'),onTap:()=>Navigator.pop(ctx,'emoji:')),
       if(mine && m['priceIncreaseId']==null) ListTile(leading:const Icon(Icons.edit),title:const Text('ویرایش'),onTap:()=>Navigator.pop(ctx,'edit')),
       if(mine && m['priceIncreaseId']==null) ListTile(leading:const Icon(Icons.delete_outline),title:const Text('حذف برای همه'),onTap:()=>Navigator.pop(ctx,'delete')),
@@ -585,7 +619,10 @@ class _ConversationPageState extends State<_ConversationPage> {
         final rows=_rows(await widget.request('GET','/connect/conversations'));
         if(!mounted) return;
         final target=await showModalBottomSheet<String>(context:context,builder:(ctx)=>SafeArea(child:ListView(children:[for(final row in rows) ListTile(title:Text(row['title']?.toString() ?? _rows(row['members']).map((v)=>v['user'] as Map).where((u)=>u['id']!=widget.me).map((u)=>u['displayName']).join('، ')),onTap:()=>Navigator.pop(ctx,row['id'].toString()))])));
-        if(target!=null && mounted) await widget.request('POST','$path/forward',body:{'id':_messageId(),'destinationId':target});
+        if(target!=null && mounted) {
+          await widget.request('POST','$path/forward',body:{'id':_messageId(),'destinationId':target});
+          _mediaError('پیام فوروارد شد.');
+        }
       }
       await _load();
     } catch (_) { _mediaError('عملیات پیام انجام نشد.'); }
@@ -630,22 +667,32 @@ class _ConversationPageState extends State<_ConversationPage> {
           child:Column(crossAxisAlignment:CrossAxisAlignment.start,mainAxisSize:MainAxisSize.min,children:[
             if(m['deletedAt']!=null) const Text('این پیام حذف شد',style:TextStyle(fontStyle:FontStyle.italic)),
             if(m['forwarded']==true && m['deletedAt']==null) const Text('↪ فوروارد شده'),
-            if(m['replyToId']!=null && m['deletedAt']==null) Text('↪ پاسخ به پیام',style:Theme.of(context).textTheme.labelSmall),
+            if(m['replyToId']!=null && m['deletedAt']==null)
+              Container(padding: const EdgeInsets.all(8), margin: const EdgeInsets.only(bottom: 6),
+                decoration: BoxDecoration(border: Border(right: BorderSide(color: colors.primary, width: 3))),
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text(m['replyTo'] is Map ? ((m['replyTo'] as Map)['sender'] as Map)['displayName'].toString() : 'پیام اصلی در دسترس نیست', style: TextStyle(color: colors.primary, fontWeight: FontWeight.bold)),
+                  if(m['replyTo'] is Map) Text(_summary(m['replyTo'] as Map), maxLines: 2, overflow: TextOverflow.ellipsis),
+                ])),
             if (!mine) Text(sender['displayName'].toString(),style:TextStyle(color:colors.primary,fontWeight:FontWeight.bold)),
             if (m['attachment'] is Map && (m['attachment'] as Map)['mimeType'].toString().startsWith('image/'))
               if (_previews.containsKey(m['id'].toString()))
-                Image.memory(_previews[m['id'].toString()]!, width: 240, height: 180, fit: BoxFit.contain, cacheWidth: 720, errorBuilder: (_,error,stack) => const Text('تصویر قابل نمایش نیست'))
+                InkWell(onTap:_downloading?null:()=>_preview(m),child:Image.memory(_previews[m['id'].toString()]!, width: 240, height: 180, fit: BoxFit.contain, cacheWidth: 720, errorBuilder: (_,error,stack) => const Text('تصویر قابل نمایش نیست')))
               else
                 TextButton.icon(onPressed:_downloading?null:()=>_preview(m),icon:const Icon(Icons.image_outlined),label:const Text('نمایش عکس')),
             if (m['attachment'] is Map && (m['attachment'] as Map)['mimeType'].toString().startsWith('audio/'))
               TextButton.icon(onPressed:_playingBusy || _recording || _recordBusy?null:()=>_play(m),icon:Icon(_playingId==m['id']?Icons.stop_circle_outlined:Icons.play_circle_outline),label:Text(_playingId==m['id']?'توقف پخش':'پخش صدا')),
             if (m['attachment'] is Map)
               TextButton.icon(
-                onPressed: _downloading ? null : () => _download(m),
-                icon: const Icon(Icons.download_outlined),
+                onPressed: _downloading ? null : () => _isImage(m) ? _preview(m) : _download(m),
+                icon: Icon(_isImage(m) ? Icons.image_outlined : Icons.download_outlined),
                 label: Text((m['attachment'] as Map)['fileName'].toString(),maxLines:2,overflow:TextOverflow.ellipsis),
               ),
             if (m['body'].toString().isNotEmpty) SelectableText(m['body'].toString()),
+            if(m['deletedAt']==null) Row(mainAxisSize: MainAxisSize.min, children: [
+              IconButton(tooltip:'پاسخ', onPressed:_composerLocked?null:()=>setState(()=>_reply=m), icon:const Icon(Icons.reply,size:20)),
+              IconButton(tooltip:'گزینه‌های پیام', onPressed:()=>_actions(m), icon:const Icon(Icons.more_horiz,size:20)),
+            ]),
             if(m['priceIncreaseId']!=null && m['deletedAt']==null && widget.openPriceNotice!=null) TextButton.icon(onPressed:()=>widget.openPriceNotice!(context,m['priceIncreaseId'].toString()),icon:const Icon(Icons.open_in_new),label:const Text('مشاهده اطلاعیه و اعمال قیمت')),
             if(m['reactions'] is List && (m['reactions'] as List).isNotEmpty) Text(_rows(m['reactions']).map((r)=>r['emoji']).join(' ')),
             if(m['editedAt']!=null && m['deletedAt']==null) const Text('ویرایش شده',style:TextStyle(fontSize:11)),
@@ -661,7 +708,7 @@ class _ConversationPageState extends State<_ConversationPage> {
           ]),
         )));
       })),
-      if (_reply!=null) ListTile(leading:const Icon(Icons.reply),title:Text(_reply!['body'].toString(),maxLines:1,overflow:TextOverflow.ellipsis),trailing:IconButton(onPressed:_pending!=null?null:()=>setState(()=>_reply=null),icon:const Icon(Icons.close))),
+      if (_reply!=null) ListTile(leading:const Icon(Icons.reply),title:Text(_summary(_reply!),maxLines:1,overflow:TextOverflow.ellipsis),trailing:IconButton(onPressed:_pending!=null?null:()=>setState(()=>_reply=null),icon:const Icon(Icons.close))),
       if (_pending!=null && !_sending) const Text('پیام در انتظار تأیید ارسال'),
       if (_recording) ListTile(leading:const Icon(Icons.mic,color:Colors.red),title:const Text('در حال ضبط صدا...'),trailing:Row(mainAxisSize:MainAxisSize.min,children:[IconButton(tooltip:'لغو ضبط',onPressed:_recordBusy?null:()=>_stopVoice(discard:true),icon:const Icon(Icons.delete_outline)),IconButton(tooltip:'پایان ضبط',onPressed:_recordBusy?null:()=>_stopVoice(),icon:const Icon(Icons.stop_circle_outlined))])),
       if (_file != null) ListTile(leading:const Icon(Icons.insert_drive_file_outlined),title:Text(_file!.name,maxLines:1,overflow:TextOverflow.ellipsis),trailing:IconButton(onPressed:_sending || _pending!=null?null:()=>setState(()=>_file=null),icon:const Icon(Icons.close))),
