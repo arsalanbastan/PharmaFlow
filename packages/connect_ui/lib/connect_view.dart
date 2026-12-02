@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'connect_tasks.dart';
+import 'connect_image_preview.dart';
 import 'dart:convert';
 import 'dart:typed_data';
 import 'package:image_picker/image_picker.dart';
@@ -309,7 +310,6 @@ class _ConversationPageState extends State<_ConversationPage> {
   BytesBuilder? _recordBytes;
   Timer? _recordLimit;
   String? _playingId;
-  final Map<String, Uint8List> _previews = {};
   String get _filePath => '/connect/conversations/${widget.id}/files';
   String get _path => '/connect/conversations/${widget.id}/messages';
   @override
@@ -327,7 +327,6 @@ class _ConversationPageState extends State<_ConversationPage> {
     unawaited(_audioStream?.cancel());
     unawaited(_recorder.dispose().catchError((Object _) {}));
     unawaited(_player.dispose().catchError((Object _) {}));
-    _previews.clear();
     _text.dispose();
     super.dispose();
   }
@@ -353,8 +352,7 @@ class _ConversationPageState extends State<_ConversationPage> {
         _failed = false;
       });
     } catch (_) {
-      _previews.clear();
-      unawaited(_player.stop().catchError((Object _) {}));
+        unawaited(_player.stop().catchError((Object _) {}));
       if (mounted) setState(() { _playingId = null; _messages = []; _hasOlder = true; _failed = true; });
     } finally { _finishLoad(); }
   }
@@ -391,7 +389,7 @@ class _ConversationPageState extends State<_ConversationPage> {
         _hasOlder = rows.length == 50;
       });
     } catch (_) {
-      if (mounted) setState(() { _previews.clear(); _messages = []; _hasOlder = true; _failed = true; _playingId = null; });
+      if (mounted) setState(() { _messages = []; _hasOlder = true; _failed = true; _playingId = null; });
       unawaited(_player.stop().catchError((Object _) {}));
     } finally { _finishLoad(); }
   }
@@ -509,17 +507,12 @@ class _ConversationPageState extends State<_ConversationPage> {
     } catch (_) { _mediaError('اشتراک‌گذاری فایل ناموفق بود.'); }
   }
 
-  Future<void> _preview(_Json message) async {
+  Future<void> _preview(_Json message, {Uint8List? loadedBytes}) async {
     if (_downloading) return;
     setState(() => _downloading = true);
     try {
-      final id = message['id'].toString();
-      final bytes = await _fetchMedia(message);
+      final bytes = loadedBytes ?? await _fetchMedia(message);
       if (!mounted) return;
-      setState(() {
-        _previews.clear();
-        _previews[id] = bytes;
-      });
       await Navigator.of(context).push(MaterialPageRoute<void>(builder: (ctx) => Scaffold(
         backgroundColor: Colors.black,
         appBar: AppBar(backgroundColor: Colors.black, foregroundColor: Colors.white,
@@ -660,7 +653,7 @@ class _ConversationPageState extends State<_ConversationPage> {
         final mine = sender['id']==widget.me;
         final colors = Theme.of(context).colorScheme;
         final date = DateTime.tryParse(m['createdAt'].toString())?.toLocal();
-        return Align(alignment:mine?Alignment.centerRight:Alignment.centerLeft,child:GestureDetector(onLongPress:()=>_actions(m),child:Container(
+        return Align(key:ValueKey(m['id']),alignment:mine?Alignment.centerRight:Alignment.centerLeft,child:GestureDetector(onLongPress:()=>_actions(m),child:Container(
           margin:const EdgeInsets.symmetric(vertical:4),padding:const EdgeInsets.all(10),
           constraints:BoxConstraints(maxWidth:MediaQuery.sizeOf(context).width*.78),
           decoration:BoxDecoration(color:mine?colors.primaryContainer:colors.surfaceContainerHighest,borderRadius:BorderRadius.circular(14)),
@@ -675,17 +668,18 @@ class _ConversationPageState extends State<_ConversationPage> {
                   if(m['replyTo'] is Map) Text(_summary(m['replyTo'] as Map), maxLines: 2, overflow: TextOverflow.ellipsis),
                 ])),
             if (!mine) Text(sender['displayName'].toString(),style:TextStyle(color:colors.primary,fontWeight:FontWeight.bold)),
-            if (m['attachment'] is Map && (m['attachment'] as Map)['mimeType'].toString().startsWith('image/'))
-              if (_previews.containsKey(m['id'].toString()))
-                InkWell(onTap:_downloading?null:()=>_preview(m),child:Image.memory(_previews[m['id'].toString()]!, width: 240, height: 180, fit: BoxFit.contain, cacheWidth: 720, errorBuilder: (_,error,stack) => const Text('تصویر قابل نمایش نیست')))
-              else
-                TextButton.icon(onPressed:_downloading?null:()=>_preview(m),icon:const Icon(Icons.image_outlined),label:const Text('نمایش عکس')),
+            if (m['deletedAt']==null && _isImage(m))
+              ConnectImagePreview(
+                key: ValueKey(m['id']),
+                load: () => _fetchMedia(m),
+                onOpen: _downloading ? null : (bytes) => _preview(m, loadedBytes: bytes),
+              ),
             if (m['attachment'] is Map && (m['attachment'] as Map)['mimeType'].toString().startsWith('audio/'))
               TextButton.icon(onPressed:_playingBusy || _recording || _recordBusy?null:()=>_play(m),icon:Icon(_playingId==m['id']?Icons.stop_circle_outlined:Icons.play_circle_outline),label:Text(_playingId==m['id']?'توقف پخش':'پخش صدا')),
-            if (m['attachment'] is Map)
+            if (m['deletedAt']==null && m['attachment'] is Map && !_isImage(m))
               TextButton.icon(
-                onPressed: _downloading ? null : () => _isImage(m) ? _preview(m) : _download(m),
-                icon: Icon(_isImage(m) ? Icons.image_outlined : Icons.download_outlined),
+                onPressed: _downloading ? null : () => _download(m),
+                icon: const Icon(Icons.download_outlined),
                 label: Text((m['attachment'] as Map)['fileName'].toString(),maxLines:2,overflow:TextOverflow.ellipsis),
               ),
             if (m['body'].toString().isNotEmpty) SelectableText(m['body'].toString()),
