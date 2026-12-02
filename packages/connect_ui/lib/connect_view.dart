@@ -26,10 +26,11 @@ String _messageId() {
 typedef ConnectRequest = Future<dynamic> Function(String method, String path, {Object? body, Map<String,String>? query});
 
 class ConnectView extends StatefulWidget {
-  const ConnectView({super.key, required this.request, required this.userId, required this.manager});
+  const ConnectView({super.key, required this.request, required this.userId, required this.manager,this.openPriceNotice});
   final ConnectRequest request;
   final String userId;
   final bool manager;
+  final Future<void> Function(BuildContext,String)? openPriceNotice;
   @override
   State<ConnectView> createState() => _ConnectPageState();
 }
@@ -175,7 +176,7 @@ class _ConnectPageState extends State<ConnectView> {
 
   Future<void> _open(String id, String title, String me) async {
     if (!mounted) return;
-    await Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => _ConversationPage(request: _request, changes: _changes.stream, id: id, title: title, me: me)));
+    await Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => _ConversationPage(request: _request, changes: _changes.stream, id: id, title: title, me: me,openPriceNotice:widget.openPriceNotice)));
     await _load();
   }
 
@@ -244,7 +245,8 @@ class _ConnectPageState extends State<ConnectView> {
 }
 
 class _ConversationPage extends StatefulWidget {
-  const _ConversationPage({required this.request,required this.changes,required this.id,required this.title,required this.me});
+  const _ConversationPage({required this.request,required this.changes,required this.id,required this.title,required this.me,this.openPriceNotice});
+  final Future<void> Function(BuildContext,String)? openPriceNotice;
   final ConnectRequest request;
   final Stream<void> changes;
   final String id,title,me;
@@ -527,10 +529,10 @@ class _ConversationPageState extends State<_ConversationPage> {
       Wrap(children:[for(final emoji in ['👍','❤️','😂','😮','🙏','✅']) TextButton(onPressed:()=>Navigator.pop(ctx,'emoji:$emoji'),child:Text(emoji,style:const TextStyle(fontSize:24)))]),
       ListTile(leading:const Icon(Icons.reply),title:const Text('پاسخ'),onTap:()=>Navigator.pop(ctx,'reply')),
       ListTile(leading:const Icon(Icons.copy),title:const Text('کپی متن'),onTap:()=>Navigator.pop(ctx,'copy')),
-      if(m['attachment']==null) ListTile(leading:const Icon(Icons.forward),title:const Text('فوروارد'),onTap:()=>Navigator.pop(ctx,'forward')),
+      if(m['attachment']==null && m['priceIncreaseId']==null) ListTile(leading:const Icon(Icons.forward),title:const Text('فوروارد'),onTap:()=>Navigator.pop(ctx,'forward')),
       ListTile(title:const Text('حذف واکنش من'),onTap:()=>Navigator.pop(ctx,'emoji:')),
-      if(mine) ListTile(leading:const Icon(Icons.edit),title:const Text('ویرایش'),onTap:()=>Navigator.pop(ctx,'edit')),
-      if(mine) ListTile(leading:const Icon(Icons.delete_outline),title:const Text('حذف برای همه'),onTap:()=>Navigator.pop(ctx,'delete')),
+      if(mine && m['priceIncreaseId']==null) ListTile(leading:const Icon(Icons.edit),title:const Text('ویرایش'),onTap:()=>Navigator.pop(ctx,'edit')),
+      if(mine && m['priceIncreaseId']==null) ListTile(leading:const Icon(Icons.delete_outline),title:const Text('حذف برای همه'),onTap:()=>Navigator.pop(ctx,'delete')),
     ])));
     if (!mounted || action==null || _actionBusy) return;
     final path = '$_path/${m['id']}';
@@ -614,6 +616,7 @@ class _ConversationPageState extends State<_ConversationPage> {
                 label: Text((m['attachment'] as Map)['fileName'].toString(),maxLines:2,overflow:TextOverflow.ellipsis),
               ),
             if (m['body'].toString().isNotEmpty) SelectableText(m['body'].toString()),
+            if(m['priceIncreaseId']!=null && m['deletedAt']==null && widget.openPriceNotice!=null) TextButton.icon(onPressed:()=>widget.openPriceNotice!(context,m['priceIncreaseId'].toString()),icon:const Icon(Icons.open_in_new),label:const Text('مشاهده اطلاعیه و اعمال قیمت')),
             if(m['reactions'] is List && (m['reactions'] as List).isNotEmpty) Text(_rows(m['reactions']).map((r)=>r['emoji']).join(' ')),
             if(m['editedAt']!=null && m['deletedAt']==null) const Text('ویرایش شده',style:TextStyle(fontSize:11)),
             Row(mainAxisSize:MainAxisSize.min,children:[
