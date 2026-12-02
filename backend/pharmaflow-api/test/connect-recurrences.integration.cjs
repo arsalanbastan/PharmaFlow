@@ -1,0 +1,52 @@
+const assert=require('node:assert/strict');
+const {randomUUID}=require('node:crypto');
+const {PrismaClient}=require('@prisma/client');
+const {ConnectRecurrenceService}=require('../dist/src/connect/connect-recurrence.service');
+const {iranPersianParts,nextOccurrence,occurrenceCreateAt}=require('../dist/src/connect/connect-recurrence-calendar');
+const db=new PrismaClient();
+async function run(){
+ const daily={frequency:'DAILY',weekdays:[],monthDay:null};
+ const monthly={frequency:'MONTHLY',weekdays:[],monthDay:31};
+ const weekly={frequency:'WEEKLY',weekdays:[6,1],monthDay:null};
+ const start=new Date('2026-03-21T05:30:00Z');
+ assert.equal(iranPersianParts(start).month,1);
+ assert.equal(iranPersianParts(start).day,1);
+ assert.equal(nextOccurrence(start,daily).toISOString(),'2026-03-22T05:30:00.000Z');
+ assert.equal(nextOccurrence(start,weekly).toISOString(),'2026-03-23T05:30:00.000Z');
+ let cursor=start;
+ for(let i=0;i<6;i++)cursor=nextOccurrence(cursor,monthly);
+ assert.equal(iranPersianParts(cursor).month,6);
+ assert.equal(iranPersianParts(cursor).day,31);
+ cursor=nextOccurrence(cursor,monthly);
+ assert.equal(iranPersianParts(cursor).month,7);
+ assert.equal(iranPersianParts(cursor).day,30);
+ assert.equal(cursor.getUTCHours(),5);
+ const ids=[];
+ for(const role of ['MANAGER','STAFF']){
+  const id=randomUUID();ids.push(id);
+  await db.appUser.create({data:{id,username:'recurrence-test-'+id,displayName:role,passwordHash:'test-only',role}});
+ }
+ const id=randomUUID(),due=new Date('2026-04-01T05:30:00Z'),now=new Date('2026-04-01T00:00:00Z');
+ const template={title:'Daily check',description:'test',priority:'NORMAL',completionMode:'ALL',requiresApproval:false,requiresEvidence:false,reminderMinutes:15,userIds:[ids[1]]};
+ await db.connectTaskRecurrence.create({data:{id,creatorId:ids[0],template,frequency:'DAILY',weekdays:[],firstDueAt:due,nextDueAt:due,nextCreateAt:now,maxOccurrences:2,requestHash:'a'.repeat(64)}});
+ const a=new ConnectRecurrenceService(db),b=new ConnectRecurrenceService(db);
+ await Promise.all([a.generate(id,now),b.generate(id,now)]);
+ assert.equal(await db.connectTask.count({where:{recurrenceId:id}}),1);
+ let schedule=await db.connectTaskRecurrence.findUniqueOrThrow({where:{id}});
+ assert.equal(schedule.generatedCount,1);
+ assert.equal(schedule.nextDueAt.toISOString(),'2026-04-02T05:30:00.000Z');
+ assert.equal(schedule.nextCreateAt.getTime(),occurrenceCreateAt(schedule.nextDueAt,due,15).getTime());
+ assert.equal(await a.generate(id,now),null);
+ await a.generate(id,new Date('2026-04-02T05:00:00Z'));
+ schedule=await db.connectTaskRecurrence.findUniqueOrThrow({where:{id}});
+ assert.equal(schedule.generatedCount,2);
+ assert.equal(schedule.nextDueAt,null);
+ assert.equal(await db.connectTask.count({where:{recurrenceId:id}}),2);
+ assert.equal(await a.generate(id,new Date('2026-04-03T00:00:00Z')),null);
+ const stopped=randomUUID();
+ await db.connectTaskRecurrence.create({data:{id:stopped,creatorId:ids[0],template,frequency:'DAILY',weekdays:[],firstDueAt:due,nextDueAt:due,nextCreateAt:now,stoppedAt:now,requestHash:'b'.repeat(64)}});
+ assert.equal(await a.generate(stopped,now),null);
+ assert.equal(await db.connectTask.count({where:{recurrenceId:stopped}}),0);
+ console.log('CONNECT_RECURRENCES_INTEGRATION=PASS');
+}
+run().catch(e=>{console.error(e);process.exitCode=1;}).finally(()=>db.$disconnect());
