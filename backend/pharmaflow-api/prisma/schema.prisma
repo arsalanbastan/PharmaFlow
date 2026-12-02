@@ -613,6 +613,11 @@ model PushDevice {
   orderNotificationMode       String  @default("AUDIBLE")
   chequeNotificationMode      String  @default("AUDIBLE")
   cashPaymentNotificationMode String  @default("AUDIBLE")
+  chatNotificationMode String @default("AUDIBLE")
+  taskCreatedNotificationMode String @default("AUDIBLE")
+  taskReminderNotificationMode String @default("AUDIBLE")
+  taskOverdueNotificationMode String @default("AUDIBLE")
+  taskCompletionNotificationMode String @default("AUDIBLE")
 
   notificationAggregationVersion Int @default(0)
 

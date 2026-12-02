@@ -23,6 +23,11 @@ class _NotificationSettingsPageState
   ManagerNotificationMode _orderMode = ManagerNotificationMode.audible;
   ManagerNotificationMode _chequeMode = ManagerNotificationMode.audible;
   ManagerNotificationMode _cashPaymentMode = ManagerNotificationMode.audible;
+  ManagerNotificationMode _chatMode = ManagerNotificationMode.audible;
+  ManagerNotificationMode _taskCreatedMode = ManagerNotificationMode.audible;
+  ManagerNotificationMode _taskReminderMode = ManagerNotificationMode.audible;
+  ManagerNotificationMode _taskOverdueMode = ManagerNotificationMode.audible;
+  ManagerNotificationMode _taskCompletionMode = ManagerNotificationMode.audible;
 
   ManagerPushDeviceRegistrationService get _service =>
       ManagerPushDeviceRegistrationService(
@@ -53,6 +58,11 @@ class _NotificationSettingsPageState
         _orderMode = preferences.orderMode;
         _chequeMode = preferences.chequeMode;
         _cashPaymentMode = preferences.cashPaymentMode;
+        _chatMode = preferences.chatMode;
+        _taskCreatedMode = preferences.taskCreatedMode;
+        _taskReminderMode = preferences.taskReminderMode;
+        _taskOverdueMode = preferences.taskOverdueMode;
+        _taskCompletionMode = preferences.taskCompletionMode;
         _loading = false;
       });
     } catch (_) {
@@ -80,6 +90,11 @@ class _NotificationSettingsPageState
           orderMode: _orderMode,
           chequeMode: _chequeMode,
           cashPaymentMode: _cashPaymentMode,
+          chatMode: _chatMode,
+          taskCreatedMode: _taskCreatedMode,
+          taskReminderMode: _taskReminderMode,
+          taskOverdueMode: _taskOverdueMode,
+          taskCompletionMode: _taskCompletionMode,
         ),
       );
 
@@ -92,6 +107,11 @@ class _NotificationSettingsPageState
         _orderMode = saved.orderMode;
         _chequeMode = saved.chequeMode;
         _cashPaymentMode = saved.cashPaymentMode;
+        _chatMode = saved.chatMode;
+        _taskCreatedMode = saved.taskCreatedMode;
+        _taskReminderMode = saved.taskReminderMode;
+        _taskOverdueMode = saved.taskOverdueMode;
+        _taskCompletionMode = saved.taskCompletionMode;
       });
 
       ScaffoldMessenger.of(context).showSnackBar(
@@ -231,6 +251,20 @@ class _NotificationSettingsPageState
                             });
                           },
                         ),
+                      ],
+                    ),
+                    SettingsSectionCard(
+                      title: 'اعلان‌های گفتگو و وظایف',
+                      children: [
+                        _modeSelector(title: 'گفتگوها', subtitle: 'پیام خصوصی و گروهی', icon: Icons.chat_bubble_outline, value: _chatMode, onChanged: (value) => setState(() => _chatMode = value)),
+                        const Divider(),
+                        _modeSelector(title: 'وظیفه جدید', subtitle: 'اعلان ایجاد وظیفه', icon: Icons.assignment_outlined, value: _taskCreatedMode, onChanged: (value) => setState(() => _taskCreatedMode = value)),
+                        const Divider(),
+                        _modeSelector(title: 'یادآوری وظیفه', subtitle: 'نزدیک شدن مهلت وظیفه', icon: Icons.notifications_outlined, value: _taskReminderMode, onChanged: (value) => setState(() => _taskReminderMode = value)),
+                        const Divider(),
+                        _modeSelector(title: 'وظیفه عقب‌افتاده', subtitle: 'گذشتن مهلت وظیفه', icon: Icons.alarm_outlined, value: _taskOverdueMode, onChanged: (value) => setState(() => _taskOverdueMode = value)),
+                        const Divider(),
+                        _modeSelector(title: 'انجام و تأیید وظیفه', subtitle: 'تکمیل یا تأیید نهایی', icon: Icons.task_alt, value: _taskCompletionMode, onChanged: (value) => setState(() => _taskCompletionMode = value)),
                       ],
                     ),
                     if (_error != null)

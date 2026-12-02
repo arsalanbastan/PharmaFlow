@@ -43,11 +43,9 @@ class PharmaFlowStaffApp extends StatelessWidget {
     return MaterialApp(
       debugShowCheckedModeBanner: false,
       title: 'PharmaFlow Staff',
-      theme: staffTheme.copyWith(
-        textTheme: staffTheme.textTheme.apply(fontSizeFactor: 1.14),
-      ),
+      theme: staffTheme,
       builder: (context, child) => AppTextSize(
-        defaultFactor: kIsWeb ? 1.5 : 1,
+        defaultFactor: kIsWeb ? 1.71 : 1.14,
         child: child ?? const SizedBox.shrink(),
       ),
       home: const StaffAuthGate(),

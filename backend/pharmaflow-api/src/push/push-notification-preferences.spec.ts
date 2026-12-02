@@ -26,6 +26,16 @@ describe('push notification preferences', () => {
     expect(notificationModeForEvent(base, 'CASH_PAYMENT_CREATED')).toBe('OFF');
   });
 
+  it('honors distinct Connect modes and master switch', () => {
+    const device = {...base, chatNotificationMode:'OFF', taskCreatedNotificationMode:'SILENT', taskReminderNotificationMode:'OFF', taskOverdueNotificationMode:'AUDIBLE', taskCompletionNotificationMode:'SILENT'};
+    expect(notificationModeForEvent(device,'CONNECT_MESSAGE')).toBe('OFF');
+    expect(notificationModeForEvent(device,'CONNECT_TASK_CREATED')).toBe('SILENT');
+    expect(notificationModeForEvent(device,'CONNECT_TASK_REMINDER')).toBe('OFF');
+    expect(notificationModeForEvent(device,'CONNECT_TASK_OVERDUE')).toBe('AUDIBLE');
+    expect(notificationModeForEvent(device,'CONNECT_TASK_COMPLETED')).toBe('SILENT');
+    expect(notificationModeForEvent(device,'CONNECT_TASK_APPROVED')).toBe('SILENT');
+    expect(notificationModeForEvent({...device,notificationsEnabled:false},'CONNECT_TASK_CREATED')).toBe('OFF');
+  });
   it('drops unsupported or invalid modes', () => {
     expect(notificationModeForEvent(base, 'UNKNOWN')).toBe('OFF');
     expect(

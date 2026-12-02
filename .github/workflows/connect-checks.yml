@@ -35,7 +35,7 @@ jobs:
       - run: npm ci
       - run: npm run build
       - run: npx prisma migrate deploy
-      - run: npm test -- --runInBand invoices cheques price-increases orders auth staff-settings push-device.service
+      - run: npm test -- --runInBand invoices cheques price-increases orders auth staff-settings push-device.service push-notification-preferences
       - run: node test/accounting-sales.integration.cjs
       - run: node test/accounting-offset.integration.cjs
       - run: node test/accounting-existing-payments.integration.cjs
@@ -77,4 +77,5 @@ jobs:
           channel: stable
       - run: flutter pub get
       - run: flutter analyze --no-pub --no-fatal-infos lib/main.dart lib/features/connect
+      - run: flutter test test/staff_startup_test.dart
       - run: flutter build web --dart-define=PHARMAFLOW_API_BASE_URL=https://connect-ci.invalid/api/v1

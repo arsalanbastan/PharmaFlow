@@ -114,6 +114,11 @@ export class PushDeviceService {
         orderNotificationMode: dto.orderNotificationMode,
         chequeNotificationMode: dto.chequeNotificationMode,
         cashPaymentNotificationMode: dto.cashPaymentNotificationMode,
+        chatNotificationMode: dto.chatNotificationMode,
+        taskCreatedNotificationMode: dto.taskCreatedNotificationMode,
+        taskReminderNotificationMode: dto.taskReminderNotificationMode,
+        taskOverdueNotificationMode: dto.taskOverdueNotificationMode,
+        taskCompletionNotificationMode: dto.taskCompletionNotificationMode,
         lastSeenAt: new Date(),
       },
     });
@@ -271,12 +276,22 @@ export class PushDeviceService {
     orderNotificationMode: string;
     chequeNotificationMode: string;
     cashPaymentNotificationMode: string;
+    chatNotificationMode?: string;
+    taskCreatedNotificationMode?: string;
+    taskReminderNotificationMode?: string;
+    taskOverdueNotificationMode?: string;
+    taskCompletionNotificationMode?: string;
   }) {
     return {
       notificationsEnabled: device.notificationsEnabled,
       orderNotificationMode: device.orderNotificationMode,
       chequeNotificationMode: device.chequeNotificationMode,
       cashPaymentNotificationMode: device.cashPaymentNotificationMode,
+      chatNotificationMode: device.chatNotificationMode ?? 'AUDIBLE',
+      taskCreatedNotificationMode: device.taskCreatedNotificationMode ?? 'AUDIBLE',
+      taskReminderNotificationMode: device.taskReminderNotificationMode ?? 'AUDIBLE',
+      taskOverdueNotificationMode: device.taskOverdueNotificationMode ?? 'AUDIBLE',
+      taskCompletionNotificationMode: device.taskCompletionNotificationMode ?? 'AUDIBLE',
     };
   }
   private assertManager(user: AuthPrincipal): void {

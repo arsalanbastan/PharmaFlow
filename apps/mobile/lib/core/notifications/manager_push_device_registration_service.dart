@@ -33,12 +33,22 @@ class ManagerNotificationPreferences {
     required this.orderMode,
     required this.chequeMode,
     required this.cashPaymentMode,
+    this.chatMode = ManagerNotificationMode.audible,
+    this.taskCreatedMode = ManagerNotificationMode.audible,
+    this.taskReminderMode = ManagerNotificationMode.audible,
+    this.taskOverdueMode = ManagerNotificationMode.audible,
+    this.taskCompletionMode = ManagerNotificationMode.audible,
   });
 
   final bool notificationsEnabled;
   final ManagerNotificationMode orderMode;
   final ManagerNotificationMode chequeMode;
   final ManagerNotificationMode cashPaymentMode;
+  final ManagerNotificationMode chatMode;
+  final ManagerNotificationMode taskCreatedMode;
+  final ManagerNotificationMode taskReminderMode;
+  final ManagerNotificationMode taskOverdueMode;
+  final ManagerNotificationMode taskCompletionMode;
 
   factory ManagerNotificationPreferences.fromJson(Map<String, dynamic> json) {
     return ManagerNotificationPreferences(
@@ -50,6 +60,11 @@ class ManagerNotificationPreferences {
       cashPaymentMode: ManagerNotificationMode.fromApi(
         json['cashPaymentNotificationMode'],
       ),
+      chatMode: ManagerNotificationMode.fromApi(json['chatNotificationMode']),
+      taskCreatedMode: ManagerNotificationMode.fromApi(json['taskCreatedNotificationMode']),
+      taskReminderMode: ManagerNotificationMode.fromApi(json['taskReminderNotificationMode']),
+      taskOverdueMode: ManagerNotificationMode.fromApi(json['taskOverdueNotificationMode']),
+      taskCompletionMode: ManagerNotificationMode.fromApi(json['taskCompletionNotificationMode']),
     );
   }
 }
@@ -144,6 +159,11 @@ class ManagerPushDeviceRegistrationService {
         'orderNotificationMode': preferences.orderMode.apiValue,
         'chequeNotificationMode': preferences.chequeMode.apiValue,
         'cashPaymentNotificationMode': preferences.cashPaymentMode.apiValue,
+        'chatNotificationMode': preferences.chatMode.apiValue,
+        'taskCreatedNotificationMode': preferences.taskCreatedMode.apiValue,
+        'taskReminderNotificationMode': preferences.taskReminderMode.apiValue,
+        'taskOverdueNotificationMode': preferences.taskOverdueMode.apiValue,
+        'taskCompletionNotificationMode': preferences.taskCompletionMode.apiValue,
       },
     );
 

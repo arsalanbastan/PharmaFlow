@@ -59,6 +59,11 @@ export function notificationModeForEvent(
     orderNotificationMode: string;
     chequeNotificationMode: string;
     cashPaymentNotificationMode: string;
+    chatNotificationMode?: string;
+    taskCreatedNotificationMode?: string;
+    taskReminderNotificationMode?: string;
+    taskOverdueNotificationMode?: string;
+    taskCompletionNotificationMode?: string;
   },
   eventType: string,
 ): PushNotificationPreferenceMode {
@@ -66,7 +71,15 @@ export function notificationModeForEvent(
     return 'OFF';
   }
 
-  if (eventType === 'CONNECT_MESSAGE' || isTaskEvent(eventType)) return 'AUDIBLE';
+  const connectMode = eventType === 'CONNECT_MESSAGE' ? device.chatNotificationMode
+    : eventType === 'CONNECT_TASK_CREATED' ? device.taskCreatedNotificationMode
+    : eventType === 'CONNECT_TASK_REMINDER' ? device.taskReminderNotificationMode
+    : eventType === 'CONNECT_TASK_OVERDUE' ? device.taskOverdueNotificationMode
+    : isTaskEvent(eventType) ? device.taskCompletionNotificationMode : undefined;
+  if (eventType === 'CONNECT_MESSAGE' || isTaskEvent(eventType)) {
+    const mode = connectMode ?? 'AUDIBLE';
+    return mode === 'AUDIBLE' || mode === 'SILENT' ? mode : 'OFF';
+  }
   const rawMode =
     eventType === 'ORDER_CREATED'
       ? device.orderNotificationMode
@@ -330,6 +343,11 @@ export class PushWorkerService implements OnModuleInit, OnModuleDestroy {
         orderNotificationMode: true,
         chequeNotificationMode: true,
         cashPaymentNotificationMode: true,
+        chatNotificationMode: true,
+        taskCreatedNotificationMode: true,
+        taskReminderNotificationMode: true,
+        taskOverdueNotificationMode: true,
+        taskCompletionNotificationMode: true,
         notificationAggregationVersion: true,
       },
     });

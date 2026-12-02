@@ -4,6 +4,9 @@ on:
     branches: [feature/pharmaflow-connect]
     paths:
       - '.github/workflows/dev-apk-builds.yml'
+      - 'apps/mobile/**'
+      - 'apps/staff/**'
+      - 'packages/**'
   workflow_dispatch:
 permissions:
   contents: read
