@@ -214,6 +214,7 @@ export class PriceIncreasesService {
       from?: string;
       to?: string;
       page?: string;
+      noticeId?: string;
     },
     actor: AuthPrincipal,
   ) {
@@ -260,7 +261,8 @@ export class PriceIncreasesService {
     };
     // The item count is row-specific. Compute completed notice IDs in SQL so
     // filtering and pagination apply to the same set.
-    if (query.status === 'PENDING' || query.status === 'CONFIRMED') {
+    if(query.noticeId) { for(const key of Object.keys(where)) delete (where as Record<string,unknown>)[key]; where.id=query.noticeId; }
+    if (!query.noticeId && (query.status === 'PENDING' || query.status === 'CONFIRMED')) {
       const completed = await this.prisma.$queryRaw<{ id: string }[]>`
         SELECT p.id
         FROM price_increases p
