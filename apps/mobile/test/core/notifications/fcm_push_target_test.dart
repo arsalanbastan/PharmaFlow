@@ -34,6 +34,18 @@ void main() {
     expect(target?.id, id);
   });
 
+  test('parses Connect message and all task events from data and native taps', () {
+    for (final type in [FcmPushTarget.messageType, ...FcmPushTarget.taskTypes]) {
+      final message = type == FcmPushTarget.messageType;
+      final kind = message ? FcmPushTargetKind.message : FcmPushTargetKind.task;
+      final key = message ? 'messageId' : 'taskId';
+      expect(FcmPushTarget.fromData({'type':type,key:id})?.kind, kind);
+      expect(FcmPushTarget.fromNative({'type':type,'id':id})?.id, id);
+      expect(FcmPushTarget.fromData({'type':type,'orderId':id}), isNull);
+      expect(FcmPushTarget.fromNative({'type':type,'id':'invalid'}), isNull);
+    }
+  });
+
   test('rejects wrong id key and invalid UUID', () {
     expect(
       FcmPushTarget.fromData(<String, dynamic>{

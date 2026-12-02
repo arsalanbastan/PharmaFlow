@@ -13,6 +13,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'core/auth/manager_app_auth_gate.dart';
 import 'core/database/database_service.dart';
 import 'core/notifications/fcm_dev_probe_service.dart';
+import 'features/connect/connect_page.dart';
 import 'core/notifications/manager_push_device_registration_service.dart';
 import 'core/router/app_router.dart';
 import 'core/theme/app_colors.dart';
@@ -68,6 +69,8 @@ class _AppBootstrapState extends ConsumerState<_AppBootstrap>
         onOrderOpened: _openOrderFromPush,
         onChequeOpened: _openChequeFromPush,
         onCashPaymentOpened: _openCashPaymentFromPush,
+        onMessageOpened: (id) => _openConnectFromPush(id, task: false),
+        onTaskOpened: (id) => _openConnectFromPush(id, task: true),
         onTokenAvailable: _registerPushToken,
         onNotificationAcknowledged: _acknowledgePushNotification,
       );
@@ -142,6 +145,28 @@ class _AppBootstrapState extends ConsumerState<_AppBootstrap>
     }
 
     AppRouter.router.goNamed('orders');
+  }
+
+  final Set<String> _openConnectTargets = {};
+  Future<void> _openConnectFromPush(String id, {required bool task}) async {
+    final key = '${task ? 'task' : 'message'}:$id';
+    if (!_openConnectTargets.add(key)) return;
+    try {
+      // The root router is mounted only after authentication.
+      for (var attempt = 0; attempt < 120; attempt++) {
+        if (!mounted) return;
+        final navigator = AppRouter.rootNavigatorKey.currentState;
+        final ctx = AppRouter.rootNavigatorKey.currentContext;
+        if (navigator != null && ctx != null && ctx.mounted && ManagerAccessScope.maybeOf(ctx) != null) {
+          await navigator.push<void>(MaterialPageRoute<void>(
+            settings: RouteSettings(name: 'push-connect/$key'),
+            builder: (_) => ConnectPage(initialMessageId: task ? null : id, initialTaskId: task ? id : null),
+          ));
+          return;
+        }
+        await Future<void>.delayed(const Duration(milliseconds: 250));
+      }
+    } finally { _openConnectTargets.remove(key); }
   }
 
   Future<NavigatorState?> _waitForRootNavigator() async {

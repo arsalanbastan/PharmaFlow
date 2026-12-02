@@ -36,7 +36,7 @@ class FcmOrderTarget {
   }
 }
 
-enum FcmPushTargetKind { order, cheque, cashPayment }
+enum FcmPushTargetKind { order, cheque, cashPayment, message, task }
 
 class FcmPushTarget {
   const FcmPushTarget({
@@ -49,6 +49,9 @@ class FcmPushTarget {
   static const String orderCreatedType = 'ORDER_CREATED';
   static const String chequeCreatedType = 'CHEQUE_CREATED';
   static const String cashPaymentCreatedType = 'CASH_PAYMENT_CREATED';
+
+  static const messageType = 'CONNECT_MESSAGE';
+  static const taskTypes = {'CONNECT_TASK_CREATED','CONNECT_TASK_REMINDER','CONNECT_TASK_OVERDUE','CONNECT_TASK_COMPLETED','CONNECT_TASK_APPROVED'};
 
   final FcmPushTargetKind kind;
   final String type;
@@ -70,6 +73,8 @@ class FcmPushTarget {
         FcmPushTargetKind.cashPayment,
         'cashPaymentId',
       ),
+      messageType => (FcmPushTargetKind.message, 'messageId'),
+      _ when taskTypes.contains(type) => (FcmPushTargetKind.task, 'taskId'),
       _ => (null, null),
     };
 
@@ -122,6 +127,8 @@ class FcmPushTarget {
       orderCreatedType => 'orderId',
       chequeCreatedType => 'chequeId',
       cashPaymentCreatedType => 'cashPaymentId',
+      messageType => 'messageId',
+      _ when taskTypes.contains(type) => 'taskId',
       _ => null,
     };
 

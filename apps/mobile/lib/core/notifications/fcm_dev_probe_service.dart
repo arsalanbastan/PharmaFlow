@@ -19,6 +19,8 @@ class FcmDevProbeService {
   static Future<void> Function(String orderId)? _onOrderOpened;
   static Future<void> Function(String chequeId)? _onChequeOpened;
   static Future<void> Function(String cashPaymentId)? _onCashPaymentOpened;
+  static Future<void> Function(String id)? _onMessageOpened;
+  static Future<void> Function(String id)? _onTaskOpened;
   static Future<void> Function(String token)? _onTokenAvailable;
   static Future<void> Function(String deliveryId)? _onNotificationAcknowledged;
   static String? _lastOpenedMessageKey;
@@ -27,12 +29,16 @@ class FcmDevProbeService {
     required Future<void> Function(String orderId) onOrderOpened,
     Future<void> Function(String chequeId)? onChequeOpened,
     Future<void> Function(String cashPaymentId)? onCashPaymentOpened,
+    Future<void> Function(String id)? onMessageOpened,
+    Future<void> Function(String id)? onTaskOpened,
     Future<void> Function(String token)? onTokenAvailable,
     Future<void> Function(String deliveryId)? onNotificationAcknowledged,
   }) async {
     _onOrderOpened = onOrderOpened;
     _onChequeOpened = onChequeOpened;
     _onCashPaymentOpened = onCashPaymentOpened;
+    _onMessageOpened = onMessageOpened;
+    _onTaskOpened = onTaskOpened;
     _onTokenAvailable = onTokenAvailable;
     _onNotificationAcknowledged = onNotificationAcknowledged;
 
@@ -157,6 +163,8 @@ class FcmDevProbeService {
     final rawBody = notification?.body?.trim();
 
     final fallback = switch (target.kind) {
+      FcmPushTargetKind.message => ('PharmaFlow', 'پیام جدید در گفتگوها'),
+      FcmPushTargetKind.task => ('وظایف PharmaFlow', 'اعلان جدید وظیفه'),
       FcmPushTargetKind.order => ('سفارش جدید', 'یک سفارش جدید ثبت شد.'),
       FcmPushTargetKind.cheque => ('چک جدید ثبت شد', 'یک چک جدید ثبت شد.'),
       FcmPushTargetKind.cashPayment => (
@@ -291,6 +299,10 @@ class FcmDevProbeService {
     await _acknowledgeTappedNotification(target);
 
     switch (target.kind) {
+      case FcmPushTargetKind.message:
+        await _onMessageOpened?.call(target.id);
+      case FcmPushTargetKind.task:
+        await _onTaskOpened?.call(target.id);
       case FcmPushTargetKind.order:
         final callback = _onOrderOpened;
         if (callback != null) {

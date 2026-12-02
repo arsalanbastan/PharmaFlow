@@ -361,7 +361,11 @@ class MainActivity : FlutterActivity() {
                 pendingIntentFlags or PendingIntent.FLAG_IMMUTABLE
         }
         val requestCode =
-            notificationIdForType(type)
+            if (type.startsWith("CONNECT_")) {
+                "pharmaflow:$type:$orderId".hashCode() and Int.MAX_VALUE
+            } else {
+                notificationIdForType(type)
+            }
 
         val notificationCount =
             count.coerceAtLeast(1)
