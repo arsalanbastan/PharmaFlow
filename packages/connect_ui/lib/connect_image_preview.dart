@@ -23,6 +23,10 @@ class _ConnectImagePreviewState extends State<ConnectImagePreview> {
 
   void _retry() {
     final next = Future<Uint8List>.sync(widget.load);
+    // The request may fail before FutureBuilder subscribes on the next frame.
+    // Attach an error listener immediately; FutureBuilder still receives the
+    // original future and displays the retry UI.
+    next.then<void>((_) {}, onError: (Object error, StackTrace stack) {});
     setState(() { _image = next; });
   }
 
