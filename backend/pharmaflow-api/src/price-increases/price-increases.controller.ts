@@ -58,10 +58,11 @@ export class PriceIncreasesController {
     @Query('from') from: string,
     @Query('to') to: string,
     @Query('page') page: string,
+    @Query('noticeId',new ParseUUIDPipe({optional:true})) noticeId: string | undefined,
     @Req() req: AuthenticatedRequest,
   ) {
     return this.service.list(
-      { q, status, category, from, to, page },
+      { q, status, category, from, to, page, noticeId },
       req.pharmaflowUser!,
     );
   }
