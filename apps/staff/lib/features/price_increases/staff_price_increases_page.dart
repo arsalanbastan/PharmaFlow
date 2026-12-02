@@ -7,8 +7,9 @@ import 'package:price_increases_ui/price_increases_page.dart';
 import '../../core/auth/staff_auth_token_storage.dart';
 
 class StaffPriceIncreasesPage extends StatefulWidget {
-  const StaffPriceIncreasesPage({super.key, this.canConfirm = true});
+  const StaffPriceIncreasesPage({super.key, this.canConfirm = true,this.initialNoticeId});
   final bool canConfirm;
+  final String? initialNoticeId;
   @override
   State<StaffPriceIncreasesPage> createState() =>
       _StaffPriceIncreasesPageState();
@@ -56,6 +57,7 @@ class _StaffPriceIncreasesPageState extends State<StaffPriceIncreasesPage> {
   @override
   Widget build(BuildContext context) => PriceIncreasesPage(
     request: _request,
+    initialNoticeId:widget.initialNoticeId,
     pickDate: (context, initial) => PharmaFlowDatePicker.show(
       context: context,
       initialDate: initial,
