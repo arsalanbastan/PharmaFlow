@@ -99,6 +99,10 @@ class _ConnectTasksState extends State<ConnectTasks> {
     }catch(_){_error(_pendingCreate==null?'دریافت فهرست پرسنل ناموفق بود.':'ثبت وظیفه تأیید نشد. برای تلاش مجدد همان دکمه را بزنید.');}
     finally{if(mounted)setState(()=>_working=false);}
   }
+  Future<void> _report() async {
+    if(!widget.manager||_working)return;
+    await Navigator.of(context).push(MaterialPageRoute<void>(builder:(_)=>_TaskReportPage(request:widget.request)));
+  }
   Future<void> _recurrences() async {
     if(!widget.manager||_working)return;
     await Navigator.of(context).push(MaterialPageRoute<void>(builder:(_)=>_RecurrencesPage(request:widget.request)));
@@ -166,7 +170,10 @@ class _ConnectTasksState extends State<ConnectTasks> {
         IconButton(tooltip:'به‌روزرسانی وظایف',onPressed:_loading?null:()=>_load(),icon:const Icon(Icons.refresh)),
         if(widget.manager) FilledButton.icon(onPressed:_working?null:_create,icon:const Icon(Icons.add_task),label:Text(_pendingCreate==null?'وظیفه جدید':'تلاش مجدد ثبت')),
       ])),
-      if(widget.manager) Align(alignment:AlignmentDirectional.centerStart,child:TextButton.icon(onPressed:_working?null:_recurrences,icon:const Icon(Icons.repeat),label:const Text('مدیریت برنامه‌های تکرار'))),
+      if(widget.manager) Wrap(spacing:8,children:[
+        TextButton.icon(onPressed:_working?null:_recurrences,icon:const Icon(Icons.repeat),label:const Text('برنامه‌های تکرار')),
+        TextButton.icon(onPressed:_working?null:_report,icon:const Icon(Icons.bar_chart),label:const Text('گزارش عملکرد')),
+      ]),
       SingleChildScrollView(scrollDirection:Axis.horizontal,child:Row(children:[
         for(final e in {'OPEN':'باز','OVERDUE':'عقب‌افتاده','AWAITING_APPROVAL':'تأیید مدیر','COMPLETED':'انجام‌شده','ALL':'همه'}.entries)
           Padding(padding:const EdgeInsets.symmetric(horizontal:3),child:ChoiceChip(label:Text(e.value),selected:_filter==e.key,onSelected:(_)=>setState(()=>_filter=e.key))),
@@ -439,4 +446,106 @@ class _RecurrencesPageState extends State<_RecurrencesPage>{
      ]))),
    ]),
  ));
+}
+
+class _TaskReportPage extends StatefulWidget {
+ const _TaskReportPage({required this.request});
+ final ConnectRequest request;
+ @override
+ State<_TaskReportPage> createState()=>_TaskReportPageState();
+}
+class _TaskReportPageState extends State<_TaskReportPage>{
+ late Jalali _from,_to;
+ Json? _data;
+ bool _busy=false,_failed=false;
+ String? _person;
+ @override
+ void initState(){
+   super.initState();
+   _to=Jalali.fromDateTime(iranNow());
+   _from=Jalali(_to.year,_to.month,1);
+   unawaited(_load());
+ }
+ String _iso(Jalali j){
+   final g=j.toGregorian();
+   return DateTime.utc(g.year,g.month,g.day).toIso8601String().substring(0,10);
+ }
+ String _label(Jalali j)=>'${j.year}/${j.month.toString().padLeft(2,'0')}/${j.day.toString().padLeft(2,'0')}';
+ Future<void> _pick(bool start)async{
+   final value=await showDialog<Jalali>(context:context,builder:(_)=>_JalaliPicker(initial:start?_from:_to));
+   if(!mounted||value==null)return;
+   setState((){if(start){_from=value;}else{_to=value;}_data=null;_person=null;_failed=false;});
+ }
+ Future<void> _load()async{
+   if(_busy||!mounted)return;
+   if(_iso(_from).compareTo(_iso(_to))>0){
+     ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('تاریخ شروع باید قبل از تاریخ پایان باشد.')));return;
+   }
+   setState((){_busy=true;_data=null;_failed=false;_person=null;});
+   try{
+     final result=Json.from(await widget.request('GET','/connect/task-report',query:{'from':_iso(_from),'to':_iso(_to)}) as Map);
+     if(mounted)setState(()=>_data=result);
+   }catch(_){if(mounted)setState(()=>_failed=true);}
+   finally{if(mounted)setState(()=>_busy=false);}
+ }
+ int _n(Json r,String key)=>(r[key] as num?)?.toInt()??0;
+ Widget _metrics(Json r){
+   final metrics=<({String label,String key,Color color})>[
+     (label:'محول‌شده',key:'assigned',color:Theme.of(context).colorScheme.primary),
+     (label:'به‌موقع',key:'onTime',color:Colors.green),
+     (label:'با تأخیر',key:'late',color:Colors.orange),
+     (label:'عقب‌افتاده',key:'overdue',color:Colors.red),
+     (label:'باز',key:'pending',color:Colors.blue),
+     (label:'انجام توسط همکار',key:'sharedCompleted',color:Colors.teal),
+     (label:'لغوشده',key:'canceled',color:Colors.grey),
+     (label:'انجام‌شده بدون تأیید',key:'awaitingApproval',color:Colors.orange),
+   ];
+   return Wrap(spacing:8,runSpacing:8,children:[for(final m in metrics)
+     SizedBox(width:145,child:Card(child:Padding(padding:const EdgeInsets.all(12),child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
+       Text(m.label),Text('${_n(r,m.key)}',style:Theme.of(context).textTheme.headlineSmall?.copyWith(color:m.color,fontWeight:FontWeight.bold)),
+     ])))),
+   ]);
+ }
+ Widget _bar(Json r){
+   final parts=[(key:'onTime',color:Colors.green),(key:'late',color:Colors.orange),(key:'overdue',color:Colors.red),(key:'pending',color:Colors.blue),(key:'sharedCompleted',color:Colors.teal),(key:'canceled',color:Colors.grey)];
+   if(_n(r,'assigned')==0)return const Text('در این بازه وظیفه‌ای وجود ندارد.');
+   return ClipRRect(borderRadius:BorderRadius.circular(8),child:Row(children:[for(final p in parts)if(_n(r,p.key)>0)Expanded(flex:_n(r,p.key),child:Container(height:12,color:p.color))]));
+ }
+ @override
+ Widget build(BuildContext context){
+   final users=_data==null?<Json>[]:rows(_data!['users']);
+   final selected=users.where((r)=>r['userId']==_person).firstOrNull;
+   final summary=_data==null?null:selected??Json.from(_data!['totals'] as Map);
+   return Directionality(textDirection:TextDirection.rtl,child:Scaffold(
+     appBar:AppBar(title:const Text('گزارش عملکرد پرسنل')),
+     body:ListView(padding:const EdgeInsets.all(12),children:[
+       Text('بازه مهلت وظایف (تاریخ شمسی، به وقت ایران)',style:Theme.of(context).textTheme.titleSmall),
+       Wrap(spacing:8,runSpacing:8,children:[
+         OutlinedButton.icon(onPressed:_busy?null:()=>_pick(true),icon:const Icon(Icons.calendar_today),label:Text('از ${_label(_from)}')),
+         OutlinedButton.icon(onPressed:_busy?null:()=>_pick(false),icon:const Icon(Icons.calendar_today),label:Text('تا ${_label(_to)}')),
+         FilledButton.icon(onPressed:_busy?null:_load,icon:const Icon(Icons.refresh),label:const Text('دریافت گزارش')),
+       ]),
+       if(_busy)const LinearProgressIndicator(),
+       if(_failed)const Text('دریافت گزارش ناموفق بود. بازه زمانی حداکثر ۳۶۶ روز باشد.'),
+       if(summary!=null)...[
+         const SizedBox(height:12),
+         DropdownButtonFormField<String>(key:ValueKey(_data!['generatedAt']),initialValue:'ALL',isExpanded:true,decoration:const InputDecoration(labelText:'پرسنل'),items:[
+           const DropdownMenuItem(value:'ALL',child:Text('همه پرسنل')),
+           for(final u in users)DropdownMenuItem(value:u['userId'].toString(),child:Text('${u['displayName']}${u['isActive']==true?'':' (غیرفعال)'}')),
+         ],onChanged:(v)=>setState(()=>_person=v=='ALL'?null:v)),
+         const SizedBox(height:12),
+         _metrics(summary),
+         const SizedBox(height:12),
+         _bar(summary),
+         const Padding(padding:EdgeInsets.symmetric(vertical:12),child:Text('آمار بر اساس مسئولیت افراد است، نه تعداد وظایف یکتا. موارد انجام‌شده بدون تأیید، زیرمجموعه انجام به‌موقع یا با تأخیر هستند. وضعیت‌ها مربوط به زمان دریافت گزارش‌اند.')),
+         if(_person==null)for(final u in users)Card(child:Padding(padding:const EdgeInsets.all(12),child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
+           Text('${u['displayName']}${u['isActive']==true?'':' (غیرفعال)'}',style:Theme.of(context).textTheme.titleMedium),
+           Text('محول‌شده: ${_n(u,'assigned')} | به‌موقع: ${_n(u,'onTime')} | با تأخیر: ${_n(u,'late')}'),
+           Text('باز: ${_n(u,'pending')} | عقب‌افتاده: ${_n(u,'overdue')} | انجام توسط همکار: ${_n(u,'sharedCompleted')} | لغوشده: ${_n(u,'canceled')}'),
+           const SizedBox(height:8),_bar(u),
+         ]))),
+       ],
+     ]),
+   ));
+ }
 }
