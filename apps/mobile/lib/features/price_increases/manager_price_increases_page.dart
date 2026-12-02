@@ -9,8 +9,9 @@ import '../../core/auth/manager_app_auth_gate.dart';
 import '../settings/presentation/providers/communication_settings_provider.dart';
 
 class ManagerPriceIncreasesPage extends ConsumerWidget {
-  const ManagerPriceIncreasesPage({super.key, this.openCreate = false});
+  const ManagerPriceIncreasesPage({super.key, this.openCreate = false,this.initialNoticeId});
   final bool openCreate;
+  final String? initialNoticeId;
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final user = ManagerAccessScope.of(context).user;
@@ -22,6 +23,7 @@ class ManagerPriceIncreasesPage extends ConsumerWidget {
         lastDate: Jalali(1450, 12, 29),
       ),
       openCreate: openCreate,
+      initialNoticeId:initialNoticeId,
       readImage: !kIsWeb && defaultTargetPlatform == TargetPlatform.android
           ? reviewOfflinePriceImage
           : null,
