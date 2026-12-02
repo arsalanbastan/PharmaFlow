@@ -42,6 +42,7 @@ jobs:
       - run: node test/price-increases.integration.cjs
       - run: node test/connect.integration.cjs
       - run: node test/connect-tasks.integration.cjs
+      - run: node test/connect-recurrences.integration.cjs
   manager:
     runs-on: ubuntu-latest
     defaults:
