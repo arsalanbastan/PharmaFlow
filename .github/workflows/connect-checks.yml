@@ -43,6 +43,7 @@ jobs:
       - run: node test/connect.integration.cjs
       - run: node test/connect-tasks.integration.cjs
       - run: node test/connect-recurrences.integration.cjs
+      - run: node test/connect-task-report.integration.cjs
   manager:
     runs-on: ubuntu-latest
     defaults:
