@@ -1,3 +1,4 @@
+import '../price_increases/manager_price_increases_page.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:connect_ui/connect_view.dart';
@@ -14,6 +15,7 @@ class ConnectPage extends ConsumerWidget {
     final api = ref.watch(apiClientProvider);
     return AppScaffold(title: 'گفتگوها', currentDestination: AppShellDestination.conversations,
       body: ConnectView(key: ValueKey(user.userId), userId: user.userId, manager: user.isManager,
+        openPriceNotice:(ctx,id) async { await Navigator.of(ctx).push(MaterialPageRoute<void>(builder:(_)=>ManagerPriceIncreasesPage(initialNoticeId:id))); },
         request: (method, path, {body, query}) => switch(method) {
           'GET' => api.get(path, queryParameters: query),
           'POST' => api.post(path, body: body),
