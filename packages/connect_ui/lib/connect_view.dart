@@ -26,7 +26,8 @@ String _messageId() {
 typedef ConnectRequest = Future<dynamic> Function(String method, String path, {Object? body, Map<String,String>? query});
 
 class ConnectView extends StatefulWidget {
-  const ConnectView({super.key, required this.request, required this.userId, required this.manager,this.openPriceNotice});
+  const ConnectView({super.key, required this.request, required this.userId, required this.manager,this.openPriceNotice,this.initialMessageId});
+  final String? initialMessageId;
   final ConnectRequest request;
   final String userId;
   final bool manager;
@@ -47,10 +48,14 @@ class _ConnectPageState extends State<ConnectView> {
   Timer? _presenceTimer;
   final _changes = StreamController<void>.broadcast();
   ConnectRequest get _request => widget.request;
+  Future<_Json>? _notificationConversation;
+
+  Future<_Json> _resolveNotification() async => _Json.from(await _request('GET', '/connect/messages/${widget.initialMessageId}/conversation') as Map);
 
   @override
   void initState() {
     super.initState();
+    if (widget.initialMessageId != null) _notificationConversation = _resolveNotification();
     Future.microtask(_load);
     unawaited(_watchChanges());
     _presenceTimer=Timer.periodic(const Duration(seconds:20), (_) => unawaited(_load()));
@@ -197,6 +202,26 @@ class _ConnectPageState extends State<ConnectView> {
   @override
   Widget build(BuildContext context) {
     final me = widget.userId;
+    if (_notificationConversation != null) {
+      return FutureBuilder<_Json>(
+        future: _notificationConversation,
+        builder: (context, snapshot) {
+          if (snapshot.hasData) {
+            final row = snapshot.data!;
+            return _ConversationPage(request: _request, changes: _changes.stream,
+              id: row['id'].toString(), title: _title(row, me), me: me,
+              openPriceNotice: widget.openPriceNotice);
+          }
+          return Scaffold(appBar: AppBar(title: const Text('گفتگوها')),
+            body: Center(child: snapshot.hasError
+              ? Column(mainAxisSize: MainAxisSize.min, children: [
+                  const Text('گفتگوی مربوط به اعلان در دسترس نیست.'),
+                  TextButton(onPressed: () => setState(() { _notificationConversation = _resolveNotification(); }), child: const Text('تلاش مجدد')),
+                ])
+              : const CircularProgressIndicator()));
+        },
+      );
+    }
     final visible = _items.where((r) => (_filter == 'ALL' || r['kind'] == _filter) && _title(r,me).contains(_search)).toList();
     return Column(children: [
       Padding(padding:const EdgeInsets.symmetric(horizontal:8,vertical:4),child:SegmentedButton<bool>(segments:const [ButtonSegment(value:false,label:Text('گفتگوها'),icon:Icon(Icons.chat_outlined)),ButtonSegment(value:true,label:Text('وظایف'),icon:Icon(Icons.assignment_outlined))],selected:{_tasksSelected},onSelectionChanged:(v)=>setState(()=>_tasksSelected=v.first))),

@@ -13,6 +13,8 @@ import { DirectDto, FileMessageDto, GroupDto, MessageDto, EditMessageDto, Reacti
 @Roles('MANAGER', 'STAFF')
 export class ConnectController {
   constructor(private readonly service: ConnectService) {}
+  @Header('Cache-Control', 'no-store') @Get('messages/:messageId/conversation')
+  resolveMessage(@CurrentUser() actor: AuthPrincipal, @Param('messageId', ParseUUIDPipe) messageId: string) { return this.service.resolveMessageConversation(actor, messageId); }
   @Header('Cache-Control', 'no-store') @Get('users') directory(@CurrentUser() actor: AuthPrincipal) { return this.service.directory(actor); }
   @Header('Cache-Control', 'no-store') @Get('conversations') list(@CurrentUser() actor: AuthPrincipal) { return this.service.list(actor); }
   @Header('Cache-Control', 'no-store') @Post('heartbeat')

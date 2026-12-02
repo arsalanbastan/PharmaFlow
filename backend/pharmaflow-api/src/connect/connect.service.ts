@@ -40,6 +40,14 @@ export class ConnectService {
     if (!member || member.conversation.archivedAt) throw new NotFoundException('Conversation not found');
     return member;
   }
+  async resolveMessageConversation(actor: AuthPrincipal, messageId: string) {
+    const message = await this.db.connectMessage.findFirst({
+      where: { id: messageId, deletedAt: null, conversation: { archivedAt: null, members: { some: { userId: actor.userId } } } },
+      select: { conversation: { select: { id: true, kind: true, title: true, members: { select: { user: { select: publicUser } } } } } },
+    });
+    if (!message) throw new NotFoundException('Conversation not found');
+    return message.conversation;
+  }
   async heartbeat(actor: AuthPrincipal) {
     const now = new Date();
     await this.db.appUser.updateMany({where:{id:actor.userId,isActive:true,

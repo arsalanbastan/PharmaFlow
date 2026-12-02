@@ -28,6 +28,9 @@ async function run() {
   const managerBefore = await svc.waitForChange(manager);
   await svc.send(a,direct.id,dto);
   await svc.send(a,direct.id,dto);
+  assert.equal((await svc.resolveMessageConversation(b,dto.id)).id,direct.id);
+  await assert.rejects(()=>svc.resolveMessageConversation(manager,dto.id),e=>e.getStatus()===404);
+  await assert.rejects(()=>svc.resolveMessageConversation(b,randomUUID()),e=>e.getStatus()===404);
   assert.notEqual((await svc.waitForChange(b)).token,before.token);
   assert.equal((await svc.waitForChange(manager)).token,managerBefore.token);
   const aborted = new AbortController();
@@ -78,9 +81,13 @@ async function run() {
   await assert.rejects(()=>svc.removeMessage(b,direct.id,file.id),e=>e.getStatus()===403);
   await svc.removeMessage(a,direct.id,file.id);
   await svc.removeMessage(a,direct.id,file.id);
+  await assert.rejects(()=>svc.resolveMessageConversation(b,file.id),e=>e.getStatus()===404);
   assert.equal((await svc.messages(b,direct.id)).find(m=>m.id===file.id).attachment,null);
   await assert.rejects(()=>svc.downloadFile(b,direct.id,file.id),e=>e.getStatus()===404);
+  assert.equal((await svc.resolveMessageConversation(manager,forwarded.id)).id,group.id);
+  await assert.rejects(()=>svc.resolveMessageConversation(a,forwarded.id),e=>e.getStatus()===404);
   await svc.archiveGroup(manager,group.id);
+  await assert.rejects(()=>svc.resolveMessageConversation(b,forwarded.id),e=>e.getStatus()===404);
   await assert.rejects(()=>svc.messages(b,group.id),e=>e.getStatus()===404);
   console.log('CONNECT_INTEGRATION=PASS');
 }

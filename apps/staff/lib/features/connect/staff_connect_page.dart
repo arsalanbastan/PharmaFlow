@@ -7,7 +7,8 @@ import '../../core/auth/staff_auth_token_storage.dart';
 import '../../core/auth/staff_auth_user.dart';
 
 class StaffConnectPage extends StatefulWidget {
-  const StaffConnectPage({super.key, required this.user});
+  const StaffConnectPage({super.key, required this.user, this.initialMessageId});
+  final String? initialMessageId;
   final StaffAuthUser user;
   @override
   State<StaffConnectPage> createState() => _StaffConnectPageState();
@@ -38,6 +39,6 @@ class _StaffConnectPageState extends State<StaffConnectPage> {
 
   @override
   Widget build(BuildContext context) => ConnectView(userId: widget.user.userId,
-    manager: widget.user.role == 'MANAGER', request: _request,
+    manager: widget.user.role == 'MANAGER', request: _request, initialMessageId: widget.initialMessageId,
     openPriceNotice:(ctx,id) async { await Navigator.of(ctx).push(MaterialPageRoute<void>(builder:(_)=>Scaffold(appBar:AppBar(title:const Text('اطلاعیه افزایش قیمت')),body:StaffPriceIncreasesPage(canConfirm:widget.user.isStaff,initialNoticeId:id)))); });
 }
