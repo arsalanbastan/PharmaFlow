@@ -1,3 +1,4 @@
+import { ConnectRecurrenceService } from './connect-recurrence.service';
 import { ConnectTaskController } from './connect-task.controller';
 import { ConnectTaskService } from './connect-task.service';
 import { ConnectStorageService } from './connect-storage.service';
@@ -6,5 +7,5 @@ import { AuthModule } from '../auth/auth.module';
 import { ConnectController } from './connect.controller';
 import { ConnectService } from './connect.service';
 
-@Module({ imports: [AuthModule], controllers: [ConnectController, ConnectTaskController], providers: [ConnectService, ConnectStorageService, ConnectTaskService] })
+@Module({ imports: [AuthModule], controllers: [ConnectController, ConnectTaskController], providers: [ConnectService, ConnectStorageService, ConnectTaskService, ConnectRecurrenceService] })
 export class ConnectModule {}
