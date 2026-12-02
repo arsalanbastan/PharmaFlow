@@ -8,7 +8,7 @@ import type { AuthPrincipal } from '../auth/auth.types';
 import { FileMessageDto, GroupDto, MessageDto, ForwardDto } from './connect.dto';
 
 const publicUser = { id: true, displayName: true, role: true } as const;
-const messageFields = { id: true, body: true, createdAt: true, editedAt: true, deletedAt: true, replyToId: true, forwarded: true, sender: { select: publicUser }, reactions: { select: { userId: true, emoji: true } } } as const;
+const messageFields = { id: true, body: true, createdAt: true, editedAt: true, deletedAt: true, replyToId: true, forwarded: true, priceIncreaseId: true, sender: { select: publicUser }, reactions: { select: { userId: true, emoji: true } } } as const;
 const attachmentFields = { fileName: true, fileSize: true, mimeType: true } as const;
 const defaults = [
   ['GENERAL', 'گفتگوی عمومی داروخانه'],
@@ -207,7 +207,7 @@ export class ConnectService {
       const member = await this.membership(tx, actor, id);
       if (!member.canSend) throw new ForbiddenException('Sending disabled');
       const existing = await tx.connectMessage.findUnique({ where: { id: dto.id }, include: { attachment: true } });
-      if (existing && (existing.senderId !== actor.userId || existing.conversationId !== id ||
+      if (existing && (existing.priceIncreaseId || existing.senderId !== actor.userId || existing.conversationId !== id ||
         existing.body !== body || existing.replyToId !== (dto.replyToId ?? null) || existing.deletedAt || existing.attachment?.storageKey !== storageKey ||
         existing.attachment?.fileName !== fileName || existing.attachment?.mimeType !== mimeType)) {
         throw new ConflictException('Message identifier conflict');
@@ -247,7 +247,7 @@ export class ConnectService {
   edit(actor: AuthPrincipal, id: string, messageId: string, body: string) {
     return this.tx(async tx => {
       const m = await this.target(tx, actor, id, messageId);
-      if (m.senderId !== actor.userId || m.deletedAt) throw new ForbiddenException();
+      if (m.senderId !== actor.userId || m.deletedAt || m.priceIncreaseId) throw new ForbiddenException();
       const member = await this.membership(tx, actor, id);
       if (!member.canSend) throw new ForbiddenException();
       body = body.trim();
@@ -260,7 +260,7 @@ export class ConnectService {
   removeMessage(actor: AuthPrincipal, id: string, messageId: string) {
     return this.tx(async tx => {
       const m = await this.target(tx, actor, id, messageId);
-      if (m.senderId !== actor.userId) throw new ForbiddenException();
+      if (m.senderId !== actor.userId || m.priceIncreaseId) throw new ForbiddenException();
       if (!m.deletedAt) {
         await tx.connectMessage.update({where:{id:messageId},data:{body:'',deletedAt:new Date(),replyToId:null}});
         await tx.connectReaction.deleteMany({where:{messageId}});
@@ -284,7 +284,7 @@ export class ConnectService {
   forward(actor: AuthPrincipal, id: string, messageId: string, dto: ForwardDto) {
     return this.tx(async tx => {
       const m = await this.target(tx, actor, id, messageId);
-      if (m.deletedAt || m.attachment) throw new BadRequestException('Only active text messages can be forwarded');
+      if (m.deletedAt || m.attachment || m.priceIncreaseId) throw new BadRequestException('Only active text messages can be forwarded');
       if (!(await this.membership(tx, actor, dto.destinationId)).canSend) throw new ForbiddenException();
       const existing = await tx.connectMessage.findUnique({where:{id:dto.id}});
       if (existing) {
@@ -304,7 +304,7 @@ export class ConnectService {
       if (!member.canSend) throw new ForbiddenException('Sending disabled');
       const existing = await tx.connectMessage.findUnique({ where: { id: dto.id } });
       if (existing) {
-        if (await tx.connectAttachment.findUnique({ where: { messageId: dto.id } }) || existing.senderId !== actor.userId || existing.conversationId !== id || existing.body !== body || existing.replyToId !== (dto.replyToId ?? null) || existing.deletedAt) throw new ConflictException('Message identifier conflict');
+        if (existing.priceIncreaseId || await tx.connectAttachment.findUnique({ where: { messageId: dto.id } }) || existing.senderId !== actor.userId || existing.conversationId !== id || existing.body !== body || existing.replyToId !== (dto.replyToId ?? null) || existing.deletedAt) throw new ConflictException('Message identifier conflict');
         return existing;
       }
       await this.validateReply(tx, id, dto.replyToId);
