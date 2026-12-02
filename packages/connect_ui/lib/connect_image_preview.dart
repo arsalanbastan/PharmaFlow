@@ -21,7 +21,10 @@ class _ConnectImagePreviewState extends State<ConnectImagePreview> {
     _image = widget.load();
   }
 
-  void _retry() => setState(() => _image = widget.load());
+  void _retry() {
+    final next = Future<Uint8List>.sync(widget.load);
+    setState(() { _image = next; });
+  }
 
   @override
   Widget build(BuildContext context) => SizedBox(
