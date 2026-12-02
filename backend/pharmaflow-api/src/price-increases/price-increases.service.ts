@@ -1,3 +1,4 @@
+import { publishPriceAnnouncement } from '../connect/connect-price-announcement';
 import {
   BadRequestException,
   Injectable,
@@ -109,6 +110,7 @@ export class PriceIncreasesService {
           },
           tx,
         );
+        await publishPriceAnnouncement(tx,item);
         items.push(item);
       }
       return { items };
@@ -170,6 +172,7 @@ export class PriceIncreasesService {
         before: current,
         after: updated,
       }, tx);
+      await publishPriceAnnouncement(tx,updated);
       return updated;
     });
   }
@@ -198,6 +201,7 @@ export class PriceIncreasesService {
         before: current,
         after: canceled,
       }, tx);
+      await publishPriceAnnouncement(tx,canceled);
       return canceled;
     });
   }
