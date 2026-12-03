@@ -1,9 +1,11 @@
+import 'dart:async';
 import 'package:display_settings_ui/text_size_settings.dart';
 import 'package:flutter/material.dart';
 
 import '../../core/auth/staff_auth_api_service.dart';
 import '../../core/auth/staff_auth_user.dart';
 import '../../core/pos/staff_pos_bridge.dart';
+import '../../core/notifications/staff_web_push_controller.dart';
 import '../../core/settings/staff_settings_api.dart';
 
 class StaffSettingsPage extends StatefulWidget {
@@ -11,10 +13,12 @@ class StaffSettingsPage extends StatefulWidget {
     super.key,
     required this.user,
     required this.onUserUpdated,
+    this.webPush,
   });
 
   final StaffAuthUser user;
   final ValueChanged<StaffAuthUser> onUserUpdated;
+  final StaffWebPushController? webPush;
 
   @override
   State<StaffSettingsPage> createState() => _StaffSettingsPageState();
@@ -319,6 +323,41 @@ class _StaffSettingsPageState extends State<StaffSettingsPage> {
     );
   }
 
+  Widget _browserNotificationSection(StaffWebPushController controller) {
+    return AnimatedBuilder(
+      animation: controller,
+      builder: (context, _) => _section(
+        title: 'اعلان‌های مرورگر',
+        icon: Icons.notifications_outlined,
+        children: [
+          const Text('برای دریافت اعلان پیام‌ها و وظایف روی همین مرورگر، یکی از حالت‌های زیر را انتخاب کنید. اعلان‌های مالی برای این نسخه ارسال نمی‌شوند.'),
+          const SizedBox(height: 8),
+          if (controller.busy) const LinearProgressIndicator(),
+          if (controller.initialized && !controller.supported)
+            const Text('این مرورگر یا نشست فعلی از اعلان وب پشتیبانی نمی‌کند.')
+          else
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                for (final option in const [('AUDIBLE', 'فعال با صدا'), ('SILENT', 'بی‌صدا'), ('OFF', 'غیرفعال')])
+                  ChoiceChip(
+                    label: Text(option.$2),
+                    selected: controller.mode == option.$1,
+                    onSelected: controller.busy || !controller.initialized ? null :
+                        (selected) { if (selected) unawaited(controller.setMode(option.$1)); },
+                  ),
+              ],
+            ),
+          if (controller.error != null)
+            Padding(padding: const EdgeInsets.only(top: 8), child: Text(controller.error!, style: TextStyle(color: Theme.of(context).colorScheme.error))),
+          const SizedBox(height: 8),
+          const Text('برای فعال‌سازی، در پنجره مجوز مرورگر Allow را انتخاب کنید. صدا و دریافت اعلان در پس‌زمینه به تنظیمات مرورگر و سیستم‌عامل بستگی دارد. خروج از حساب، اعلان این نشست را متوقف می‌کند.'),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return Directionality(
@@ -329,6 +368,7 @@ class _StaffSettingsPageState extends State<StaffSettingsPage> {
           padding: const EdgeInsets.all(12),
           children: [
             const TextSizeSettingsTile(),
+            if (widget.webPush != null) _browserNotificationSection(widget.webPush!),
             _section(
               title: 'حساب کاربری',
               icon: Icons.person_outline,

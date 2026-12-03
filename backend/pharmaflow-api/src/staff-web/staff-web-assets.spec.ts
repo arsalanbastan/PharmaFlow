@@ -56,5 +56,8 @@ describe('Staff PWA static assets', () => {
       .get('/staff/flutter_service_worker.js')
       .expect(404);
     expect(serviceWorker.headers['cache-control']).toContain('no-store');
+    writeFileSync(join(webRoot, 'firebase-messaging-sw.js'), '// worker');
+    const pushWorker = await request(app).get('/staff/firebase-messaging-sw.js').expect(200);
+    expect(pushWorker.headers['cache-control']).toContain('no-store');
   });
 });

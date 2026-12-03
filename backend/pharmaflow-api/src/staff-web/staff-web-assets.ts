@@ -27,7 +27,10 @@ export function mountStaffWebAssets(
         request.path === '/' ||
         request.path === '/index.html' ||
         request.path === '/flutter_bootstrap.js' ||
-        request.path === '/flutter_service_worker.js';
+        request.path === '/flutter_service_worker.js' ||
+        request.path === '/firebase-messaging-sw.js' ||
+        request.path.startsWith('/staff-push') ||
+        request.path.startsWith('/firebase-vendor/');
 
       response.setHeader(
         'Cache-Control',

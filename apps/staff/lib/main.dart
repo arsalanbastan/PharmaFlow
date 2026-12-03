@@ -16,6 +16,8 @@ import 'core/auth/staff_auth_session.dart';
 import 'core/auth/staff_auth_token_storage.dart';
 import 'core/auth/staff_auth_user.dart';
 import 'core/navigation/staff_back_navigation_scope.dart';
+import 'core/notifications/staff_web_push_bridge.dart';
+import 'core/notifications/staff_web_push_controller.dart';
 import 'core/update/staff_app_version.dart';
 import 'core/update/staff_update_runner.dart';
 import 'features/orders/presentation/staff_order_form_page.dart';
@@ -84,6 +86,14 @@ class _StaffAuthGateState extends State<StaffAuthGate> {
       session = null;
     }
 
+    if (kIsWeb && (session == null || session.expiresAt?.isBefore(DateTime.now()) == true)) {
+      try {
+        final bridge = createStaffWebPushBridge();
+        await bridge.clear(session?.user.userId, logout: true).timeout(const Duration(seconds: 8));
+        await bridge.unsubscribe(session?.user.userId ?? '').timeout(const Duration(seconds: 8));
+      } catch (_) {}
+    }
+
     if (!mounted) {
       return;
     }
@@ -131,6 +141,14 @@ class _StaffAuthGateState extends State<StaffAuthGate> {
       });
     } on StaffAuthApiException catch (error) {
       if (error.statusCode == 401) {
+        if (kIsWeb) {
+          try {
+            final owner = _session?.user.userId;
+            final bridge = createStaffWebPushBridge();
+            await bridge.clear(owner, logout: true).timeout(const Duration(seconds: 8));
+            await bridge.unsubscribe(owner ?? '').timeout(const Duration(seconds: 8));
+          } catch (_) {}
+        }
         await _storage.clear();
 
         if (!mounted) {
@@ -232,6 +250,7 @@ class _StaffHomePageState extends State<StaffHomePage> {
   final _dashboardKey = GlobalKey<StaffOrdersDashboardState>();
   final _salesPageKey = GlobalKey<StaffSalesPageState>();
   final _updateRunner = StaffUpdateRunner();
+  StaffWebPushController? _webPush;
   static const _pushAppPackage = kDebugMode ? 'com.example.pharmaflow.staff.dev' : 'com.example.pharmaflow.staff';
   final _connectClient = http.Client();
   Future<dynamic> _connectStatus(String method,String path,{Object? body,Map<String,String>? query}) async {
@@ -267,12 +286,14 @@ class _StaffHomePageState extends State<StaffHomePage> {
 
   final Set<String> _openPushMessages = {};
   static const _taskPushTypes={'CONNECT_TASK_CREATED','CONNECT_TASK_REMINDER','CONNECT_TASK_OVERDUE','CONNECT_TASK_COMPLETED','CONNECT_TASK_APPROVED'};
-  void _openChatNotification(RemoteMessage message) {
+  void _openChatNotification(RemoteMessage message) => _openConnectNotification(message.data);
+
+  void _openConnectNotification(Map<String, dynamic> data) {
     if (!mounted || _loggingOut) return;
-    final type=message.data['type'];
+    final type=data['type'];
     final isTask=_taskPushTypes.contains(type);
     if(type!='CONNECT_MESSAGE'&&!isTask)return;
-    final id = message.data[isTask?'taskId':'messageId'];
+    final id = data[isTask?'taskId':'messageId'];
     if (id is! String || !RegExp(r'^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$',caseSensitive:false).hasMatch(id)) return;
     final key='${isTask?'task':'message'}:$id';
     if (!_openPushMessages.add(key)) return;
@@ -281,8 +302,27 @@ class _StaffHomePageState extends State<StaffHomePage> {
     )).whenComplete(() { _openPushMessages.remove(key); }));
   }
 
+  void _onWebPushEvent(String kind, Map<String, dynamic> data) {
+    if (!mounted || _loggingOut || data['userId'] != widget.user.userId) return;
+    if (kind == 'open') {
+      _openConnectNotification(data);
+      return;
+    }
+    if (kind != 'foreground') return;
+    final type = data['type'];
+    if (type != 'CONNECT_MESSAGE' && !_taskPushTypes.contains(type)) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      content: Text(_taskPushTypes.contains(type) ? 'اعلان جدید وظیفه' : 'پیام جدید در گفتگوها'),
+      action: SnackBarAction(label: 'مشاهده', onPressed: () => _openConnectNotification(data)),
+    ));
+  }
+
   Future<void> _startPush() async {
-    if(kIsWeb || defaultTargetPlatform!=TargetPlatform.android) return;
+    if (kIsWeb) {
+      await _webPush?.start();
+      return;
+    }
+    if(defaultTargetPlatform!=TargetPlatform.android) return;
     try {
       if(Firebase.apps.isEmpty) await Firebase.initializeApp();
       if(!mounted || _loggingOut) return;
@@ -316,6 +356,10 @@ class _StaffHomePageState extends State<StaffHomePage> {
   }
 
   Future<void> _stopPush() async {
+    if (kIsWeb) {
+      await _webPush?.stop();
+      return;
+    }
     _pushReady=false;
     await _pushTokens?.cancel();
     await _pushOpened?.cancel();
@@ -343,6 +387,18 @@ class _StaffHomePageState extends State<StaffHomePage> {
   void initState() {
     super.initState();
 
+    if (kIsWeb) {
+      _webPush = StaffWebPushController(
+        userId: widget.user.userId,
+        sessionExpiry: () async {
+          final session = await StaffAuthTokenStorage().load();
+          if (session == null || session.user.userId != widget.user.userId) return null;
+          return session.expiresAt?.millisecondsSinceEpoch;
+        },
+        request: _connectStatus,
+        onEvent: _onWebPushEvent,
+      );
+    }
     WidgetsBinding.instance.addPostFrameCallback((_) { if(mounted) unawaited(_startPush()); });
     if (_updateRunner.isSupported) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -357,6 +413,7 @@ class _StaffHomePageState extends State<StaffHomePage> {
     unawaited(_pushTokens?.cancel());
     unawaited(_pushOpened?.cancel());
     unawaited(_pushForeground?.cancel());
+    _webPush?.dispose();
     _connectClient.close();
     _updateRunner.close();
     super.dispose();
@@ -401,6 +458,7 @@ class _StaffHomePageState extends State<StaffHomePage> {
       MaterialPageRoute<void>(
         builder: (_) => StaffSettingsPage(
           user: widget.user,
+          webPush: _webPush,
           onUserUpdated: (user) {
             unawaited(widget.onUserUpdated(user));
           },
