@@ -138,6 +138,26 @@ describe('PushDeviceService', () => {
     expect(prisma.$transaction).not.toHaveBeenCalled();
   });
 
+  it('allows Staff preferences only for their own web device and keeps financial modes disabled', async () => {
+    const appPackage = 'com.example.pharmaflow.staff.web';
+    const installationId = 'install-12345678';
+    const ownDevice = {...existingDevice, appPackage, platform:'web'};
+    prisma.pushDevice.findFirst.mockResolvedValue(ownDevice);
+    const update = jest.fn().mockResolvedValue({...ownDevice, notificationsEnabled:true, orderNotificationMode:'OFF', chequeNotificationMode:'OFF', cashPaymentNotificationMode:'OFF', chatNotificationMode:'SILENT'});
+    (prisma.pushDevice as any).update = update;
+    await expect(service.getPreferences(staff,{appPackage,installationId})).resolves.toBeDefined();
+    expect(prisma.pushDevice.findFirst).toHaveBeenCalledWith({where:expect.objectContaining({userId:staff.userId,appPackage,installationId,isEnabled:true,revokedAt:null})});
+    await service.updatePreferences(staff,{
+      appPackage,installationId,notificationsEnabled:true,
+      orderNotificationMode:'AUDIBLE',chequeNotificationMode:'AUDIBLE',cashPaymentNotificationMode:'AUDIBLE',
+      chatNotificationMode:'SILENT',
+    });
+    expect(update).toHaveBeenCalledWith({where:{id:ownDevice.id},data:expect.objectContaining({
+      orderNotificationMode:'OFF',chequeNotificationMode:'OFF',cashPaymentNotificationMode:'OFF',chatNotificationMode:'SILENT',
+    })});
+    await expect(service.getPreferences(staff,{appPackage:'com.example.pharmaflow',installationId})).rejects.toBeInstanceOf(ForbiddenException);
+  });
+
   it('rejects STAFF revocation of a Manager package', async () => {
     await expect(service.unregister(staff,{installationId:'install-12345678',appPackage:'com.example.pharmaflow.dev'})).rejects.toBeInstanceOf(ForbiddenException);
     expect(prisma.pushDevice.updateMany).not.toHaveBeenCalled();

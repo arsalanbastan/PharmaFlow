@@ -35,7 +35,7 @@ jobs:
       - run: npm ci
       - run: npm run build
       - run: npx prisma migrate deploy
-      - run: npm test -- --runInBand invoices cheques price-increases orders auth staff-settings push-device.service push-notification-preferences firebase-push-sender.service push-worker.service
+      - run: npm test -- --runInBand invoices cheques price-increases orders auth staff-settings push-device.service push-notification-preferences firebase-push-sender.service push-worker.service staff-web-assets
       - run: node test/accounting-sales.integration.cjs
       - run: node test/accounting-offset.integration.cjs
       - run: node test/accounting-existing-payments.integration.cjs
@@ -76,6 +76,8 @@ jobs:
           flutter-version: '3.44.7'
           channel: stable
       - run: flutter pub get
-      - run: flutter analyze --no-pub --no-fatal-infos lib/main.dart lib/features/connect
-      - run: flutter test test/staff_startup_test.dart test/staff_update_decision_test.dart
+      - run: flutter analyze --no-pub --no-fatal-infos lib/main.dart lib/features/connect lib/core/notifications lib/features/settings
+      - run: flutter test test/staff_startup_test.dart test/staff_update_decision_test.dart test/staff_web_push_controller_test.dart test/staff_pwa_web_smoke_test.dart
+      - run: node --test test/web_push_policy_test.cjs
+      - run: node --check web/staff-push.js && node --check web/firebase-messaging-sw.js
       - run: flutter build web --dart-define=PHARMAFLOW_API_BASE_URL=https://connect-ci.invalid/api/v1

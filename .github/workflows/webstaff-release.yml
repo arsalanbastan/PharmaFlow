@@ -1,0 +1,89 @@
+name: PharmaFlow WebStaff release build
+on:
+  push:
+    branches: [feature/pharmaflow-connect]
+    paths:
+      - '.github/workflows/webstaff-release.yml'
+      - 'apps/staff/**'
+      - 'packages/**'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: webstaff-release-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  webstaff:
+    if: github.ref == 'refs/heads/feature/pharmaflow-connect'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      API_BASE_URL: https://naughty-haslett-zvtszb2yr.liara.run/api/v1
+      WEB_VERSION: '1.0.8'
+      WEB_BUILD: '13'
+      FIREBASE_WEB_SDK_VERSION: '12.8.0'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.44.7'
+          channel: stable
+          cache: true
+      - name: Test WebStaff notification policy and controller
+        working-directory: apps/staff
+        run: |
+          set -euo pipefail
+          node --check web/staff-push-config.js
+          node --check web/staff-push-policy.js
+          node --check web/staff-push.js
+          node --check web/firebase-messaging-sw.js
+          node --test test/web_push_policy_test.cjs
+          flutter pub get
+          flutter test test/staff_web_push_controller_test.dart test/staff_pwa_web_smoke_test.dart
+      - name: Build WebStaff
+        working-directory: apps/staff
+        run: |
+          flutter build web --release --base-href=/staff/ --build-name="$WEB_VERSION" --build-number="$WEB_BUILD" --dart-define="PHARMAFLOW_API_BASE_URL=$API_BASE_URL"
+      - name: Bundle version-pinned Firebase compat SDK on the same origin
+        run: |
+          set -euo pipefail
+          VENDOR=apps/staff/build/web/firebase-vendor
+          mkdir -p "$VENDOR"
+          for file in firebase-app-compat.js firebase-messaging-compat.js; do
+            curl --fail --location --retry 4 --retry-all-errors --connect-timeout 20 --max-time 120 \
+              "https://www.gstatic.com/firebasejs/$FIREBASE_WEB_SDK_VERSION/$file" --output "$VENDOR/$file"
+            test "$(wc -c < "$VENDOR/$file")" -gt 1000
+            node --check "$VENDOR/$file"
+          done
+      - name: Verify release and prepare deployable artifact
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json, os
+          from pathlib import Path
+          web = Path('apps/staff/build/web')
+          required = ['index.html','main.dart.js','flutter_bootstrap.js','manifest.json','version.json','scanner_beep.js','pos_bridge.js','ios_camera_preview.js','staff_native_camera_preview.js','staff-push-config.js','staff-push-policy.js','staff-push.js','firebase-messaging-sw.js','firebase-vendor/firebase-app-compat.js','firebase-vendor/firebase-messaging-compat.js']
+          for name in required:
+              assert (web / name).is_file() and (web / name).stat().st_size > 0, name
+          index = (web / 'index.html').read_text(encoding='utf-8')
+          assert '<base href="/staff/">' in index
+          assert 'staff-push.js' in index
+          version = json.loads((web / 'version.json').read_text())
+          assert version['version'] == os.environ['WEB_VERSION']
+          assert str(version['build_number']) == os.environ['WEB_BUILD']
+          print('WEBSTAFF_VERSION_VERIFIED=' + version['version'])
+          PY
+          mkdir -p webstaff-release/web
+          cp -a apps/staff/build/web/. webstaff-release/web/
+          echo "$GITHUB_SHA" > webstaff-release/SOURCE_COMMIT.txt
+          (cd webstaff-release/web && find . -type f -print0 | sort -z | xargs -0 sha256sum) > webstaff-release/SHA256SUMS.txt
+          echo "WEBSTAFF_ARTIFACT_READY=YES"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PharmaFlow_WebStaff_1.0.8_13
+          path: webstaff-release/
+          if-no-files-found: error
+          retention-days: 7
