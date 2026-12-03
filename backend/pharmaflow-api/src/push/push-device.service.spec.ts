@@ -121,6 +121,23 @@ describe('PushDeviceService', () => {
     await expect(service.unregister(staff,{installationId:'install-12345678',appPackage})).resolves.toEqual({ok:true});
     expect(prisma.pushDevice.updateMany).toHaveBeenCalledWith(expect.objectContaining({where:expect.objectContaining({userId:staff.userId,appPackage})}));
   });
+  it('registers a web device for Staff without enabling financial notifications', async () => {
+    const appPackage = 'com.example.pharmaflow.staff.web';
+    tx.pushDevice.findFirst.mockResolvedValue(null);
+    tx.pushDevice.deleteMany.mockResolvedValue({count: 0});
+    tx.pushDevice.create.mockResolvedValue({...existingDevice, appPackage, platform: 'web'});
+    await expect(service.register(staff, {token:'new-token-1234567890', installationId:'install-12345678', platform:'web', appPackage})).resolves.toMatchObject({platform:'web', appPackage});
+    expect(tx.pushDevice.deleteMany).toHaveBeenCalledWith({where:{appPackage,OR:[{fcmToken:'new-token-1234567890'},{installationId:'install-12345678'}]}});
+    expect(tx.pushDevice.create).toHaveBeenCalledWith({data:expect.objectContaining({orderNotificationMode:'OFF',chequeNotificationMode:'OFF',cashPaymentNotificationMode:'OFF',notificationAggregationVersion:0})});
+  });
+
+  it('rejects a web platform with an Android package and the reverse', async () => {
+    const common = {token:'new-token-1234567890',installationId:'install-12345678'};
+    await expect(service.register(staff,{...common,platform:'web',appPackage:'com.example.pharmaflow.staff'})).rejects.toBeInstanceOf(ForbiddenException);
+    await expect(service.register(staff,{...common,platform:'android',appPackage:'com.example.pharmaflow.staff.web'})).rejects.toBeInstanceOf(ForbiddenException);
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+  });
+
   it('rejects STAFF revocation of a Manager package', async () => {
     await expect(service.unregister(staff,{installationId:'install-12345678',appPackage:'com.example.pharmaflow.dev'})).rejects.toBeInstanceOf(ForbiddenException);
     expect(prisma.pushDevice.updateMany).not.toHaveBeenCalled();

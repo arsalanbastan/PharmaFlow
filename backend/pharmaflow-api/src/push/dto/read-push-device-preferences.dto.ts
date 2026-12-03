@@ -6,6 +6,6 @@ export class ReadPushDevicePreferencesDto {
   @MaxLength(200)
   installationId!: string;
 
-  @IsIn(['com.example.pharmaflow', 'com.example.pharmaflow.dev'])
+  @IsIn(['com.example.pharmaflow', 'com.example.pharmaflow.dev', 'com.example.pharmaflow.staff.web'])
   appPackage!: string;
 }

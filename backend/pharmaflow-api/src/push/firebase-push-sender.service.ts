@@ -87,6 +87,35 @@ function pushEventDescriptor(
   }
 }
 
+export type StaffWebPushTarget = { userId: string; installationId: string };
+
+export function buildStaffWebMessage(
+  eventType: SupportedPushEventType,
+  token: string,
+  aggregateId: string,
+  mode: PushNotificationMode,
+  target: StaffWebPushTarget,
+): Message {
+  if (eventType !== 'CONNECT_MESSAGE' && !eventType.startsWith('CONNECT_TASK_')) {
+    throw new Error('Unsupported Staff web notification event.');
+  }
+  const descriptor = pushEventDescriptor(eventType);
+  // Data-only: the worker checks the browser's active account before displaying.
+  return {
+    token,
+    data: {
+      type: eventType,
+      [descriptor.idKey]: aggregateId,
+      title: descriptor.title,
+      body: descriptor.body,
+      mode,
+      userId: target.userId,
+      installationId: target.installationId,
+    },
+    webpush: { headers: { TTL: '300' } },
+  };
+}
+
 export function buildCreatedMessage(
   eventType: SupportedPushEventType,
   token: string,
@@ -195,12 +224,13 @@ export class FirebasePushSenderService implements OnModuleDestroy {
       deliveryId: string;
       count: number;
     },
+    webTarget?: StaffWebPushTarget,
   ): Promise<PushSendResult> {
     try {
       const messaging = getMessaging(this.getOrCreateApp());
 
       await messaging.send(
-        buildCreatedMessage(
+        webTarget ? buildStaffWebMessage(eventType, token.trim(), aggregateId, mode, webTarget) : buildCreatedMessage(
           eventType,
           token.trim(),
           aggregateId,

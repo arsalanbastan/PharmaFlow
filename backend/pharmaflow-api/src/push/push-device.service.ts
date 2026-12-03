@@ -17,7 +17,11 @@ export class PushDeviceService {
   constructor(private readonly prisma: PrismaService) {}
 
   async register(user: AuthPrincipal, dto: RegisterPushDeviceDto) {
-    if (!['com.example.pharmaflow.staff','com.example.pharmaflow.staff.dev'].includes(dto.appPackage)) this.assertManager(user);
+    const isWeb = dto.appPackage === 'com.example.pharmaflow.staff.web';
+    if ((dto.platform === 'web') !== isWeb) {
+      throw new ForbiddenException('Invalid push platform and application pair.');
+    }
+    if (!['com.example.pharmaflow.staff','com.example.pharmaflow.staff.dev','com.example.pharmaflow.staff.web'].includes(dto.appPackage)) this.assertManager(user);
 
     const now = new Date();
     const token = dto.token.trim();
@@ -35,7 +39,7 @@ export class PushDeviceService {
 
       await tx.pushDevice.deleteMany({
         where: {
-          fcmToken: token,
+          ...(isWeb ? { appPackage, OR: [{ fcmToken: token }, { installationId }] } : { fcmToken: token }),
           ...(existing == null
             ? {}
             : {
@@ -58,7 +62,8 @@ export class PushDeviceService {
             revokedAt: null,
             lastSeenAt: now,
             notificationAggregationVersion:
-              dto.notificationAggregationVersion ?? 0,
+              isWeb ? 0 : dto.notificationAggregationVersion ?? 0,
+            ...(isWeb ? { orderNotificationMode: 'OFF', chequeNotificationMode: 'OFF', cashPaymentNotificationMode: 'OFF' } : {}),
           },
         });
       }
@@ -73,7 +78,8 @@ export class PushDeviceService {
           isEnabled: true,
           lastSeenAt: now,
           notificationAggregationVersion:
-            dto.notificationAggregationVersion ?? 0,
+            isWeb ? 0 : dto.notificationAggregationVersion ?? 0,
+          ...(isWeb ? { orderNotificationMode: 'OFF', chequeNotificationMode: 'OFF', cashPaymentNotificationMode: 'OFF' } : {}),
         },
       });
     });
@@ -82,7 +88,7 @@ export class PushDeviceService {
   }
 
   async getPreferences(user: AuthPrincipal, dto: ReadPushDevicePreferencesDto) {
-    this.assertManager(user);
+    if (dto.appPackage !== 'com.example.pharmaflow.staff.web') this.assertManager(user);
 
     const device = await this.findRegisteredDevice(
       user,
@@ -97,7 +103,8 @@ export class PushDeviceService {
     user: AuthPrincipal,
     dto: UpdatePushDevicePreferencesDto,
   ) {
-    this.assertManager(user);
+    const isWeb = dto.appPackage === 'com.example.pharmaflow.staff.web';
+    if (!isWeb) this.assertManager(user);
 
     const device = await this.findRegisteredDevice(
       user,
@@ -111,9 +118,9 @@ export class PushDeviceService {
       },
       data: {
         notificationsEnabled: dto.notificationsEnabled,
-        orderNotificationMode: dto.orderNotificationMode,
-        chequeNotificationMode: dto.chequeNotificationMode,
-        cashPaymentNotificationMode: dto.cashPaymentNotificationMode,
+        orderNotificationMode: isWeb ? 'OFF' : dto.orderNotificationMode,
+        chequeNotificationMode: isWeb ? 'OFF' : dto.chequeNotificationMode,
+        cashPaymentNotificationMode: isWeb ? 'OFF' : dto.cashPaymentNotificationMode,
         chatNotificationMode: dto.chatNotificationMode,
         taskCreatedNotificationMode: dto.taskCreatedNotificationMode,
         taskReminderNotificationMode: dto.taskReminderNotificationMode,
@@ -226,7 +233,7 @@ export class PushDeviceService {
   }
 
   async unregister(user: AuthPrincipal, dto: UnregisterPushDeviceDto) {
-    if (!['com.example.pharmaflow.staff','com.example.pharmaflow.staff.dev'].includes(dto.appPackage)) this.assertManager(user);
+    if (!['com.example.pharmaflow.staff','com.example.pharmaflow.staff.dev','com.example.pharmaflow.staff.web'].includes(dto.appPackage)) this.assertManager(user);
 
     const now = new Date();
 

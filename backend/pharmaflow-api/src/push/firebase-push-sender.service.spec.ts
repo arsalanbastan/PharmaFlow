@@ -1,5 +1,6 @@
 import {
   buildCreatedMessage,
+  buildStaffWebMessage,
   buildOrderCreatedMessage,
   classifyFirebaseMessagingError,
 } from './firebase-push-sender.service';
@@ -56,6 +57,15 @@ describe('FirebasePushSenderService helpers', () => {
 
     expect(message.android?.collapseKey).toBe('order');
     expect(message.android?.notification?.tag).toBe('order');
+  });
+
+  it('uses data-only browser messages scoped to the current account and installation', () => {
+    const target = {userId:'user-id', installationId:'installation-id'};
+    const message = buildStaffWebMessage('CONNECT_MESSAGE','token','message-id','SILENT',target);
+    expect(message).not.toHaveProperty('notification');
+    expect(message).not.toHaveProperty('android');
+    expect(message.data).toMatchObject({...target,type:'CONNECT_MESSAGE',messageId:'message-id',mode:'SILENT'});
+    expect(() => buildStaffWebMessage('CHEQUE_CREATED','token','id','AUDIBLE',target)).toThrow();
   });
 
   it('classifies an unregistered token as a permanent device failure', () => {

@@ -323,7 +323,7 @@ export class PushWorkerService implements OnModuleInit, OnModuleDestroy {
         isEnabled: true,
         revokedAt: null,
         appPackage: {
-          in: chat || taskEvent ? ['com.example.pharmaflow', 'com.example.pharmaflow.dev', 'com.example.pharmaflow.staff', 'com.example.pharmaflow.staff.dev'] : ['com.example.pharmaflow', 'com.example.pharmaflow.dev'],
+          in: chat || taskEvent ? ['com.example.pharmaflow', 'com.example.pharmaflow.dev', 'com.example.pharmaflow.staff', 'com.example.pharmaflow.staff.dev', 'com.example.pharmaflow.staff.web'] : ['com.example.pharmaflow', 'com.example.pharmaflow.dev'],
         },
         user: {
           role: chat || taskEvent ? {in:['MANAGER','STAFF']} : 'MANAGER',
@@ -459,12 +459,16 @@ export class PushWorkerService implements OnModuleInit, OnModuleDestroy {
         };
       }
 
+      const webTarget = device.appPackage === 'com.example.pharmaflow.staff.web'
+        ? { userId: device.userId, installationId: device.installationId }
+        : undefined;
       const result = await this.sender.sendCreatedEvent(
         outbox.eventType as SupportedPushEventType,
         device.fcmToken,
         outbox.aggregateId,
         notificationMode,
         notificationAggregation,
+        ...(webTarget ? [webTarget] as const : []),
       );
 
       await this.applyDeliveryResult(

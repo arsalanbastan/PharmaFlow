@@ -27,6 +27,7 @@ export class PushController {
     return this.pushDevices.register(user, dto);
   }
 
+  @Roles('MANAGER','STAFF')
   @Post('devices/preferences/read')
   getPreferences(
     @CurrentUser() user: AuthPrincipal,
@@ -35,6 +36,7 @@ export class PushController {
     return this.pushDevices.getPreferences(user, dto);
   }
 
+  @Roles('MANAGER','STAFF')
   @Patch('devices/preferences')
   updatePreferences(
     @CurrentUser() user: AuthPrincipal,
