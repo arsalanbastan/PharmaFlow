@@ -349,6 +349,12 @@ class _StaffSettingsPageState extends State<StaffSettingsPage> {
                   ),
               ],
             ),
+          if (controller.diagnostics.isNotEmpty) ...[
+            const SizedBox(height: 12),
+            const Text('عیب‌یابی اعلان‌ها (1.0.9)', style: TextStyle(fontWeight: FontWeight.bold)),
+            for (final entry in controller.diagnostics.entries)
+              Padding(padding: const EdgeInsets.symmetric(vertical: 3), child: Text('${StaffWebPushController.diagnosticLabels[entry.key]}: ${entry.value}')),
+          ],
           if (controller.error != null)
             Padding(padding: const EdgeInsets.only(top: 8), child: Text(controller.error!, style: TextStyle(color: Theme.of(context).colorScheme.error))),
           const SizedBox(height: 8),

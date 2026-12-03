@@ -10,6 +10,25 @@
   let currentOwner = null, callback = null, sdkPromise = null, registration = null;
   let audio = null, foregroundUnsubscribe = null;
   const seen = new Map();
+  // Return only fixed stage labels and safe error identifiers, never tokens or URLs.
+  function report(stage, status, error) {
+    if (!callback) return;
+    const raw = String(error && (error.code || error.name) || '');
+    const code = /^(?:messaging|installations)\/[a-z0-9-]{1,80}$/.test(raw) ||
+      /^(?:AbortError|NotAllowedError|InvalidStateError|NotSupportedError|SecurityError|NetworkError|TypeError|Error|TimeoutError|QuotaExceededError)$/.test(raw) ? raw : '';
+    callback(JSON.stringify({kind:'diagnostic',data:{userId:currentOwner,stage,status,code}}));
+  }
+  async function checked(stage, fn) {
+    report(stage,'RUNNING');
+    try {
+      const result = await fn();
+      report(stage,'PASS');
+      return result;
+    } catch (error) {
+      report(stage,'FAIL',error);
+      throw error;
+    }
+  }
 
   function supported() {
     return !!(window.isSecureContext && 'Notification' in window &&
@@ -40,9 +59,13 @@
   async function getMessaging() {
     if (!sdkPromise) {
       sdkPromise = (async () => {
-        if (!window.firebase || !firebase.initializeApp) await loadScript('firebase-app-compat.js');
-        if (!firebase.messaging) await loadScript('firebase-messaging-compat.js');
-        if (!(await firebase.messaging.isSupported())) throw new Error('Unsupported browser');
+        await checked('SDK_LOAD', async () => {
+          if (!window.firebase || !firebase.initializeApp) await loadScript('firebase-app-compat.js');
+          if (!firebase.messaging) await loadScript('firebase-messaging-compat.js');
+        });
+        await checked('SDK_SUPPORT', async () => {
+          if (!(await firebase.messaging.isSupported())) throw new DOMException('Unsupported browser', 'NotSupportedError');
+        });
         const name = 'pharmaflow-staff-web';
         const app = firebase.apps.find(a => a.name === name) || firebase.initializeApp(config.app, name);
         const messaging = app.messaging();
@@ -53,9 +76,8 @@
     return sdkPromise;
   }
   async function worker() {
-    if (!registration) registration = await navigator.serviceWorker.register(workerUrl, {
-      scope: workerScope, updateViaCache: 'none'
-    });
+    if (!registration) registration = await checked('SW_REGISTER', () =>
+      navigator.serviceWorker.register(workerUrl, {scope: workerScope, updateViaCache: 'none'}));
     if (registration.active && registration.active.state === 'activated') return registration;
     const reg = registration;
     await new Promise((resolve, reject) => {
@@ -170,17 +192,24 @@
       return result;
     },
     async prepare(userId, mode, interactive) {
-      if (!supported() || !sameOwner(userId) || !['AUDIBLE', 'SILENT'].includes(mode)) throw new Error('Browser push unavailable');
-      if (interactive) unlockAudio();
-      if (Notification.permission === 'default' && interactive) {
-        // This call is made directly in the user's click handler.
-        await Notification.requestPermission();
+      report('BROWSER','PASS');
+      if (!supported() || !sameOwner(userId) || !['AUDIBLE', 'SILENT'].includes(mode)) {
+        report('BROWSER','FAIL',new DOMException('Browser unavailable','NotSupportedError'));
+        throw new Error('Browser push unavailable');
       }
-      if (Notification.permission !== 'granted') throw new Error('Notification permission not granted');
-      const messaging = await getMessaging();
-      const reg = await worker();
-      const token = await messaging.getToken({vapidKey: config.vapidKey, serviceWorkerRegistration: reg});
-      if (!sameOwner(userId) || !token) throw new Error('Account changed or token unavailable');
+      if (interactive) unlockAudio();
+      await checked('PERMISSION', async () => {
+        if (Notification.permission === 'default' && interactive) await Notification.requestPermission();
+        if (Notification.permission !== 'granted') throw new DOMException('Permission not granted','NotAllowedError');
+      });
+      const messaging = await checked('FIREBASE_INIT', getMessaging);
+      const reg = await checked('SW_ACTIVE', worker);
+      const token = await checked('FCM_TOKEN', () =>
+        messaging.getToken({vapidKey: config.vapidKey, serviceWorkerRegistration: reg}));
+      if (!sameOwner(userId) || !token) {
+        report('FCM_TOKEN','FAIL',new Error('Token unavailable'));
+        throw new Error('Account changed or token unavailable');
+      }
       return JSON.stringify({token, installationId: installId(true)});
     },
     async bind(userId, installationId, expiry, mode) {
