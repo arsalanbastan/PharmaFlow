@@ -10,6 +10,7 @@ import '../../data/manager_invoices_repository.dart';
 import '../../domain/manager_invoice_settlement.dart';
 import '../../domain/settlement_period_capacity.dart';
 import '../../domain/settlement_split.dart';
+import '../../domain/smart_settlement.dart';
 import '../../../cheques/presentation/providers/active_cheques_provider.dart';
 import '../../../dashboard/presentation/providers/dashboard_provider.dart';
 import '../../../cash_payments/presentation/providers/active_cash_payments_provider.dart';
@@ -538,6 +539,96 @@ class _InvoiceSettlementPageState extends ConsumerState<InvoiceSettlementPage> {
     _applyCombined(b.total,cash);
   }
 
+  bool _smartBusy = false;
+
+  Future<void> _suggestSmart(InvoiceSettlementPreparation data) async {
+    if (_smartBusy || _saving) return;
+    final basis = _combinedBasisFor(data);
+    final unit = BigInt.from(10000);
+    if (basis == null || basis.total % unit != BigInt.zero) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('برای پیشنهاد هوشمند، مانده ریالی کامل، رأس معتبر و بدون چک اضافی لازم است.')));
+      return;
+    }
+    setState(()=>_smartBusy=true);
+    try {
+      final sync = await ref.read(syncServiceProvider).syncNow();
+      if (!mounted) return;
+      if (!sync.performedServerCheck || sync.serverUnavailable || sync.hasFailures) {
+        throw StateError('Commitments could not be refreshed safely.');
+      }
+      final active = await ref.refresh(activeChequesProvider.future);
+      if (!mounted) return;
+      final closed = await ref.refresh(closedChequeCommitmentsProvider.future);
+      if (!mounted) return;
+      final settings = await ref.read(appPreferencesProvider.future);
+      if (!mounted) return;
+      final current = _combinedBasisFor(data);
+      if (current != basis) throw StateError('Payment inputs changed.');
+      final existing = commitmentEligibleCheques(active,closedIds:closed).map((c)=>PlannedChequeCommitment(c.dueDate,c.amountRial)).toList();
+      final ceiling = settings.thresholds.red;
+      int civilDay(DateTime d)=>DateTime.utc(d.year,d.month,d.day).millisecondsSinceEpoch~/86400000;
+      Jalali jalali(int d)=>Jalali.fromDateTime(DateTime.fromMillisecondsSinceEpoch(d*86400000,isUtc:true));
+      final base = _baseDay(basis);
+      final issueDay = civilDay(_chequeDate.toDateTime());
+      final first = max(max(basis.cashDay,issueDay),base-30);
+      final last = max(first,base+90);
+      final candidates = <SmartPeriod>[];
+      for(var d=first;d<=last;d++){
+        final date=jalali(d);
+        if(!const [5,15,25].contains(date.day))continue;
+        final period=settlementPeriodCapacity(existing:existing,planned:[PlannedChequeCommitment(date.toDateTime(),0)],limit:ceiling).first;
+        candidates.add((day:d,existing:BigInt.from(period.existing),limit:BigInt.from(ceiling)));
+      }
+      final total=basis.total~/unit;
+      final plans=smartSettlementPlans(total:total,targetMoment:basis.moment~/unit,cashDay:basis.cashDay,periods:candidates);
+      if(!mounted)return;
+      if(plans.isEmpty){
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('با سقف فعلی تعهدات و حداکثر ۲۵٪ نقد، پیشنهاد سازگار با رأس پیدا نشد. مبالغ را دستی تنظیم کنید.')));
+        return;
+      }
+      final chosen=await showModalBottomSheet<SmartPlan>(context:context,isScrollControlled:true,builder:(ctx)=>Directionality(
+        textDirection:TextDirection.rtl,child:SafeArea(child:FractionallySizedBox(heightFactor:0.85,child:ListView(padding:const EdgeInsets.all(16),children:[
+          const Text('پیشنهاد هوشمند پرداخت',style:TextStyle(fontSize:22,fontWeight:FontWeight.bold)),
+          const Text('حداکثر ۲۵٪ نقد، بررسی ۳۰ روز پیش تا ۹۰ روز پس از رأس؛ بدون مهلت اضافی. اولویت: کمترین نقد، سپس کمترین فشار تعهدات.'),
+          const SizedBox(height:12),
+          for(var i=0;i<plans.length;i++) Card(child:Padding(padding:const EdgeInsets.all(12),child:Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
+            Text(i==0?'پیشنهاد اول':'پیشنهاد ${i+1}',style:const TextStyle(fontWeight:FontWeight.bold,fontSize:18)),
+            Text('نقد: ${_formatMoney(plans[i].cash.toDouble()/10)} تومان (${(100*plans[i].cash.toDouble()/total.toDouble()).toStringAsFixed(1)}٪)'),
+            LinearProgressIndicator(value:plans[i].cash.toDouble()/total.toDouble(),color:const Color(0xFFD39A44),backgroundColor:const Color(0xFF258B78)),
+            const SizedBox(height:8),
+            for(final c in plans[i].cheques)...[
+              Text('چک ${_formatJalali(jalali(c.period.day))}: ${_formatMoney(c.amount.toDouble()/10)} تومان',style:const TextStyle(fontWeight:FontWeight.bold)),
+              Text('تعهد قبل: ${_formatMoney(c.period.existing.toDouble()/10)} | بعد: ${_formatMoney((c.period.existing+c.amount).toDouble()/10)} تومان'),
+              LinearProgressIndicator(value:((c.period.existing+c.amount).toDouble()/c.period.limit.toDouble()).clamp(0.0,1.0).toDouble(),color:const Color(0xFF258B78)),
+              const SizedBox(height:8),
+            ],
+            FilledButton(onPressed:()=>Navigator.pop(ctx,plans[i]),child:const Text('اعمال در فرم پرداخت')),
+          ]))),
+        ])))));
+      if(!mounted||chosen==null)return;
+      if(_combinedBasisFor(data)!=basis)throw StateError('Payment inputs changed.');
+      _combinedBasis=null; _combinedExtension=0;
+      _applyCombined(basis.total,chosen.cash*unit,due:jalali(chosen.cheques.first.period.day));
+      _adjusting=true;
+      try{
+        setState((){
+          _setAmount(_chequeAmountController,chosen.cheques.first.amount*unit);
+          for(final c in chosen.cheques.skip(1)){
+            final extra=_ExtraCheque()..bankId=_chequeBankAccountId..due=jalali(c.period.day);
+            _setAmount(extra.amount,c.amount*unit);
+            extra.amount.addListener(_amountChanged);
+            _extraCheques.add(extra);
+          }
+        });
+      }finally{_adjusting=false;}
+      for(final c in _extraCheques){ _suggestNumber(c.bankId,c.number); }
+    }catch(_){
+      if(mounted)ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('دریافت اطلاعات مطمئن تعهدات یا محاسبه پیشنهاد ممکن نشد؛ فرم تغییر نکرده است.')));
+    }finally{
+      if(mounted)setState(()=>_smartBusy=false);
+    }
+  }
+
   Widget _combinedCard(InvoiceSettlementPreparation data) {
     final cash = _useCash ? _amount(_cashAmountController) : 0.0;
     final cheque = _amount(_chequeAmountController) + _extraCheques.fold<double>(0,(sum,c)=>sum+_amount(c.amount));
@@ -578,6 +669,7 @@ class _InvoiceSettlementPageState extends ConsumerState<InvoiceSettlementPage> {
         const SizedBox(width:8),
         Expanded(child:FilledButton(onPressed:_saving||b==null?null:()=>_suggestCash(data),child:const Text('+ ۱۰ روز'))),
       ]),
+      FilledButton.icon(onPressed:_saving||_smartBusy||b==null?null:()=>_suggestSmart(data),icon:const Icon(Icons.auto_awesome),label:Text(_smartBusy?'در حال بررسی تعهدات...':'پیشنهاد هوشمند')),
       TextButton(onPressed:_saving||b==null?null:()=>_suggestCash(data,extension:0),child:const Text('بازنشانی محاسبات ترکیبی')),
     ])));
   }

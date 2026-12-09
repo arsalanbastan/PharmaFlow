@@ -1,0 +1,22 @@
+import 'package:flutter_test/flutter_test.dart';
+import '../lib/features/invoices/domain/smart_settlement.dart';
+
+void main(){
+  SmartPeriod p(int day,int existing,int limit)=>(day:day,existing:BigInt.from(existing),limit:BigInt.from(limit));
+  test('prefers zero cash and respects exact weighted maturity with two cheques',(){
+    final plans=smartSettlementPlans(total:BigInt.from(100),targetMoment:BigInt.from(2000),cashDay:0,periods:[p(10,50,100),p(30,50,100)]);
+    expect(plans,isNotEmpty);
+    expect(plans.first.cash,BigInt.zero);
+    expect(plans.first.cheques.length,2);
+    expect(plans.first.cheques.every((c)=>c.amount+c.period.existing<=c.period.limit),isTrue);
+  });
+  test('finds minimum cash for later date',(){
+    final plans=smartSettlementPlans(total:BigInt.from(100),targetMoment:BigInt.from(2000),cashDay:0,periods:[p(25,0,100)]);
+    expect(plans.first.cash,BigInt.from(20));
+    expect(plans.first.cheques.single.amount,BigInt.from(80));
+  });
+  test('rejects excessive cash and insufficient capacity',(){
+    expect(smartSettlementPlans(total:BigInt.from(100),targetMoment:BigInt.from(2000),cashDay:0,periods:[p(40,0,100)]),isEmpty);
+    expect(smartSettlementPlans(total:BigInt.from(100),targetMoment:BigInt.from(2000),cashDay:0,periods:[p(20,90,100)]),isEmpty);
+  });
+}
