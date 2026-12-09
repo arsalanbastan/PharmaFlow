@@ -460,7 +460,7 @@ SELECT id
 FROM sync_queue
 WHERE entityType = ?
   AND entityId = ?
-  AND status IN (?, ?, ?)
+  AND status IN (?, ?, ?, ?)
 LIMIT 1
 ''',
       [
@@ -469,6 +469,7 @@ LIMIT 1
         SyncStatus.pending.dbValue,
         SyncStatus.failed.dbValue,
         SyncStatus.processing.dbValue,
+        SyncStatus.paused.dbValue,
       ],
     );
 

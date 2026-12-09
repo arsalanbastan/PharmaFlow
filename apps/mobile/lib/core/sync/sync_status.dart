@@ -1,4 +1,4 @@
-enum SyncStatus { pending, processing, synced, failed }
+enum SyncStatus { pending, processing, synced, failed, paused }
 
 extension SyncStatusX on SyncStatus {
   String get dbValue => switch (this) {
@@ -6,6 +6,7 @@ extension SyncStatusX on SyncStatus {
     SyncStatus.processing => 'PROCESSING',
     SyncStatus.synced => 'SYNCED',
     SyncStatus.failed => 'FAILED',
+    SyncStatus.paused => 'PAUSED',
   };
 
   static SyncStatus fromDbValue(String value) {
@@ -16,6 +17,8 @@ extension SyncStatusX on SyncStatus {
         return SyncStatus.processing;
       case 'SYNCED':
         return SyncStatus.synced;
+      case 'PAUSED':
+        return SyncStatus.paused;
       case 'FAILED':
         return SyncStatus.failed;
     }

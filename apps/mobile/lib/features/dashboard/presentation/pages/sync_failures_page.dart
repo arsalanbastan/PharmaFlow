@@ -63,26 +63,26 @@ class _SyncFailuresPageState extends ConsumerState<SyncFailuresPage> {
       context: context,
       builder: (dialogContext) {
         return AlertDialog(
-          title: const Text('Delete Failed Queue Item'),
+          title: Text(item.status == 'SYNCED' ? 'پاک کردن سابقه' : 'خارج کردن از صف فعال'),
           content: Text(
-            'Queue item #${item.queueId} will be removed. Underlying data will not be deleted.',
+            item.status == 'SYNCED' ? 'فقط سابقه همگام‌سازی پاک می‌شود.' : 'عملیات از صف فعال و شمارنده Pending خارج می‌شود. رکورد مالی حذف نمی‌شود و نتیجه سرور ممکن است هنوز نامشخص باشد. برای ارسال دوباره، از بخش متوقف‌شده همان عملیات را بازیابی کنید.',
             textAlign: TextAlign.right,
           ),
           actions: [
             TextButton(
               onPressed: () => Navigator.of(dialogContext).pop(false),
-              child: const Text('Cancel'),
+              child: const Text('انصراف'),
             ),
             FilledButton(
               onPressed: () => Navigator.of(dialogContext).pop(true),
-              child: const Text('Delete Error'),
+              child: Text(item.status == 'SYNCED' ? 'پاک کردن' : 'خارج کردن از صف'),
             ),
           ],
         );
       },
     );
 
-    if (shouldDelete != true) {
+    if (shouldDelete != true || !mounted) {
       return;
     }
 
@@ -218,6 +218,7 @@ class _FilterStrip extends StatelessWidget {
             selected: selected == SyncFailuresFilter.pending,
             onSelected: (_) => onChanged(SyncFailuresFilter.pending),
           ),
+          ChoiceChip(label: const Text('متوقف‌شده'), selected: selected == SyncFailuresFilter.paused, onSelected: (_) => onChanged(SyncFailuresFilter.paused)),
           ChoiceChip(
             label: const Text('انجام‌شده'),
             selected: selected == SyncFailuresFilter.completed,
@@ -302,22 +303,22 @@ class _FailureCard extends StatelessWidget {
               children: [
                 Expanded(
                   child: FilledButton(
-                    onPressed: isBusy ? null : onRetry,
+                    onPressed: isBusy || item.status == 'PROCESSING' || item.status == 'SYNCED' ? null : onRetry,
                     child: isBusy
                         ? const SizedBox(
                             width: 14,
                             height: 14,
                             child: CircularProgressIndicator(strokeWidth: 2),
                           )
-                        : const Text('تلاش مجدد همین رکورد'),
+                        : Text(item.status == 'PAUSED' ? 'بازیابی و ارسال' : 'تلاش مجدد همین رکورد'),
                   ),
                 ),
                 const SizedBox(width: 8),
-                if (item.status == 'SYNCED')
+                if (const ['SYNCED','PENDING','FAILED'].contains(item.status))
                   Expanded(
                     child: OutlinedButton(
                       onPressed: isBusy ? null : onDeleteError,
-                      child: const Text('پاک‌کردن از تاریخچه'),
+                      child: Text(item.status == 'SYNCED' ? 'پاک‌کردن از تاریخچه' : 'خارج کردن از صف'),
                     ),
                   ),
               ],

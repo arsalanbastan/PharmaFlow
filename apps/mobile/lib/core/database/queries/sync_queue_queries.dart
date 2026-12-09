@@ -139,7 +139,7 @@ SET
   status = :status,
   lastAttemptAt = NULL,
   errorMessage = NULL
-WHERE id = :id;
+WHERE id = :id AND status IN ('PENDING','FAILED','PAUSED');
 ''';
 
   static const String deleteById = '''
@@ -152,7 +152,7 @@ SELECT *
 FROM sync_queue
 WHERE entityType = :entityType
   AND entityId = :entityId
-  AND status IN (:pendingStatus, :failedStatus, :processingStatus)
+  AND status IN (:pendingStatus, :failedStatus, :processingStatus, 'PAUSED')
 ORDER BY createdAt DESC, id DESC
 LIMIT 1;
 ''';

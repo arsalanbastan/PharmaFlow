@@ -152,6 +152,27 @@ class SyncQueueRepository {
     }
   }
 
+  // A paused or deleted item cannot be claimed from an old worker snapshot.
+  Future<bool> tryClaim(int id) async {
+    _db.execute("UPDATE sync_queue SET status='PROCESSING', lastAttemptAt=?, errorMessage=NULL WHERE id=? AND status IN ('PENDING','FAILED')",
+      [DateTime.now().millisecondsSinceEpoch,id]);
+    return (_db.select('SELECT changes() AS n').first['n'] as int)==1;
+  }
+
+  Future<void> pauseQueueItem(int id) async {
+    _db.execute("UPDATE sync_queue SET status='PAUSED' WHERE id=? AND status IN ('PENDING','FAILED')",[id]);
+    if ((_db.select('SELECT changes() AS n').first['n'] as int)!=1) {
+      throw StateError('Only pending or failed operations can be paused.');
+    }
+  }
+
+  Future<void> deleteCompletedHistory(int id) async {
+    _db.execute("DELETE FROM sync_queue WHERE id=? AND status='SYNCED'",[id]);
+    if ((_db.select('SELECT changes() AS n').first['n'] as int)!=1) {
+      throw StateError('Only completed history can be deleted.');
+    }
+  }
+
   Future<void> markProcessing(int id) async {
     final statement = _db.prepare(SyncQueueQueries.markProcessing);
 
@@ -278,6 +299,9 @@ class SyncQueueRepository {
       entityId: entityId,
     );
 
+    if (existing?.status == SyncStatus.paused) {
+      throw StateError('Resume the paused operation before editing this record.');
+    }
     if (existing == null) {
       _insertPendingUpdateInDatabase(
         db,
@@ -359,6 +383,9 @@ class SyncQueueRepository {
       entityId: entityId,
     );
 
+    if (existing?.status == SyncStatus.paused) {
+      throw StateError('Resume the paused operation before deleting this record.');
+    }
     if (existing != null) {
       if (existing.operation == SyncOperation.delete) {
         return;

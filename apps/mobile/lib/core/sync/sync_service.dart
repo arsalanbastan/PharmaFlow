@@ -869,10 +869,10 @@ class SyncService {
         continue;
       }
 
+      if (!await _syncQueueRepository.tryClaim(queueId)) continue;
       processed++;
 
       try {
-        await _syncQueueRepository.markProcessing(queueId);
         final handled = await _syncQueueItem(item, queueId);
         if (handled) {
           succeeded++;

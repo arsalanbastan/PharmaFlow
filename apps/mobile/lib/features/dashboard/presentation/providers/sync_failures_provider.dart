@@ -17,7 +17,7 @@ import '../../../../data/repositories/local/local_cash_payment_attachment_reposi
 import '../../../../data/repositories/local/sync_queue_repository.dart';
 import '../../../settings/presentation/providers/communication_settings_provider.dart';
 
-enum SyncFailuresFilter { pending, failed, completed }
+enum SyncFailuresFilter { pending, failed, paused, completed }
 
 class SyncFailureEntry {
   const SyncFailureEntry({
@@ -64,19 +64,13 @@ class SyncFailureActions {
     final queueRepository = _ref.read(syncQueueRepositoryProvider);
     final item = await queueRepository.findById(queueId);
 
-    // Guard: never discard an active unsynced financial operation.
-    if (item != null &&
-        (item.status == SyncStatus.failed ||
-            item.status == SyncStatus.pending ||
-            item.status == SyncStatus.processing)) {
-      throw StateError(
-        'Queue item #$queueId (${item.status.dbValue}) represents an unsynced'
-        ' financial change and cannot be discarded. Use Retry instead.',
-      );
+    if (item == null) return;
+    if (item.status == SyncStatus.synced) {
+      await queueRepository.deleteCompletedHistory(queueId);
+    } else {
+      await queueRepository.pauseQueueItem(queueId);
     }
-
     final syncEngine = _ref.read(syncServiceProvider);
-    await queueRepository.deleteQueueItem(queueId);
     await syncEngine.refreshState();
   }
 }
@@ -104,6 +98,7 @@ final syncFailuresProvider =
           item.status == SyncStatus.pending ||
               item.status == SyncStatus.processing,
         SyncFailuresFilter.completed => item.status == SyncStatus.synced,
+        SyncFailuresFilter.paused => item.status == SyncStatus.paused,
       });
       final entries = <SyncFailureEntry>[];
 
@@ -196,7 +191,7 @@ Future<_EntityDetails> _resolveEntityDetails({
       );
       final companyName = company?.name ?? '—';
       return _EntityDetails(
-        title: 'Cheque ${cheque.chequeNumber} - $companyName',
+        title: 'چک ${cheque.chequeNumber} — $companyName — ${_formatRial(cheque.amountRial)} ریال — سررسید ${cheque.dueDate.toIso8601String().split('T').first}',
         serverUuid: cheque.serverUuid,
       );
     case syncEntityTypeCompany:
