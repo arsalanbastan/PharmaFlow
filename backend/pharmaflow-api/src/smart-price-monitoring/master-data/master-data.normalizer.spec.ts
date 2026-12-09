@@ -1,0 +1,24 @@
+import { normalizeMasterUnit as u, normalizeMasterShape as s, normalizeMasterData, explicitRelease } from './master-data.normalizer';
+import { shapeDictionary } from './shape-dictionary';
+describe('Master data normalization',()=>{
+  it('preserves the real dictionary',()=>{expect(shapeDictionary).toHaveLength(126);expect(new Set(shapeDictionary.map(x=>x.ID)).size).toBe(126);});
+  it.each([['13','Elixir'],['57','Syrup'],['56','Suspension'],['9','Cream'],['33','Ointment'],['60','Eff Tablet'],['58','Tablet'],['112','Pre-Filled Pen']])('keeps shape %s distinct',(id,name)=>expect(s(id).name).toBe(name));
+  it('does not trust miscellaneous shape',()=>expect(s(106).usable).toBe(false));
+  it('does not invent unknown shapes',()=>expect(s(9999).name).toBeNull());
+  it('keeps unnamed dictionary entries unresolved',()=>expect(s(175).usable).toBe(false));
+  it('separates percent and package weight',()=>{expect(u('2%/30G').packageMeasure).toEqual({amount:'30',unit:'g'});expect(u('2%/30G').concentration?.numerator.amount).toBe('2');});
+  it('separates percent and volume',()=>expect(u('0.1%/5ML').packageMeasure).toEqual({amount:'5',unit:'ml'}));
+  it('handles space instead of slash',()=>expect(u('0.1% 5ML').kind).toBe('package-context'));
+  it('keeps a liquid ratio provisional',()=>expect(u('250MG/5ML').warnings).toContain('CONCENTRATION_OR_TOTAL_CONTENT_REQUIRES_CONFIRMATION'));
+  it('handles explicit per ml',()=>expect(u('5MG/ML').concentration?.denominator).toEqual({amount:'1',unit:'ml'}));
+  it('keeps dose count without assuming dose basis',()=>{expect(u('20MCG/200DOSE').doseCount?.amount).toBe('200');expect(u('20MCG/200DOSE').concentration).toBeNull();});
+  it('keeps mixed units separate',()=>expect(u('500MG/200IU').measures).toEqual([{amount:'500',unit:'mg'},{amount:'200',unit:'iu'}]));
+  it('keeps three measures',()=>expect(u('300MG/7.5MG/3.75MG').measures).toHaveLength(3));
+  it('does not interpret bare numbers',()=>expect(u('5').kind).toBe('unknown'));
+  it('does not interpret missing units',()=>expect(u('').kind).toBe('missing'));
+  it('handles GR alias without assuming strength',()=>expect(u('400GR').measures[0]).toEqual({amount:'400',unit:'g'}));
+  it('keeps raw values',()=>expect(u(' 100MG ').raw).toBe(' 100MG '));
+  it('distinguishes release descriptions',()=>expect(explicitRelease('XR SR EC')).toEqual(['extended-release','sustained-release','enteric-coated']));
+  it('does not assume immediate release',()=>expect(explicitRelease('ASENTRA')).toEqual([]));
+  it('does not certify source values',()=>expect(normalizeMasterData({Shape:57,Unit:'100MG'}).verified).toBe(false));
+});

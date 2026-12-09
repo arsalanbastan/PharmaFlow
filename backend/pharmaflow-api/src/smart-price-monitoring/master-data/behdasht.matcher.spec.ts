@@ -1,0 +1,21 @@
+import { BehdashtIndex, LocalRow, BehdashtRow } from './behdasht.matcher';
+const local:LocalRow={ArsenDrugID:'133',BrandCode:'12345',NationalCode:'00000',BrandName:'ASENTRA®',GenericName:'SERTRALINE',Unit:'100MG',ShapeID:'58'};
+const ref:BehdashtRow={ReferenceID:'987',BrandCode:'12345',NationalCode:'01897',BrandName:'ASENTRA',GenericName:'SERTRALINE',Unit:'100MG',ShapeName:'Tablet'};
+const match=(r:BehdashtRow[]= [ref], l:LocalRow=local)=>new BehdashtIndex(r).match(l);
+describe('Behdasht candidate index',()=>{
+ it('never joins by ID',()=>expect(match([{...ref,ReferenceID:'133',BrandCode:'0',BrandName:'OTHER'}]).status).toBe('NO_CANDIDATE'));
+ it('corroborates exact independent fields',()=>expect(match().status).toBe('CORROBORATED_CANDIDATE'));
+ it('never authorizes writes',()=>expect(match()).toMatchObject({requiresApproval:true,bulkEligible:false}));
+ it('never proposes a write from internal reference',()=>expect(match().discrepancies.every(x=>x.proposed===null)).toBe(true));
+ it('detects wrong commercial code association',()=>expect(match([{...ref,BrandName:'CATAFLAM'}]).status).toBe('REVIEW_REQUIRED'));
+ it('detects differing generic names',()=>expect(match([{...ref,GenericName:'DIVALPROEX'}]).candidates[0].conflicts).toContain('GENERIC_DIFFERENT'));
+ it('detects differing doses',()=>expect(match([{...ref,Unit:'50MG'}]).status).toBe('REVIEW_REQUIRED'));
+ it('keeps unknown unit unresolved',()=>expect(match([{...ref,Unit:''}]).status).toBe('REVIEW_REQUIRED'));
+ it('does not join zero codes',()=>expect(match([{...ref,BrandCode:'00000',BrandName:'OTHER'}],{...local,BrandCode:'00000'}).status).toBe('NO_CANDIDATE'));
+ it('finds brand candidates without code',()=>expect(match([ref],{...local,BrandCode:''}).status).toBe('REVIEW_REQUIRED'));
+ it('does not select between multiple references',()=>expect(match([ref,{...ref,ReferenceID:'999'}]).status).toBe('AMBIGUOUS'));
+ it('keeps a wrong local generic code visible',()=>expect(match([ref],{...local,NationalCode:'01896'}).candidates[0].genericCodeDiffers).toBe(true));
+ it('keeps shape disagreement visible',()=>expect(match([{...ref,ShapeName:'Capsule'}]).candidates[0].conflicts).toContain('SHAPE_DIFFERENT'));
+ it('does not collapse release differences',()=>expect(match([{...ref,BrandName:'ASENTRA XR'}]).candidates[0].conflicts).toContain('RELEASE_UNRESOLVED'));
+ it('does not assume reference ID maps to Arsen ID',()=>expect(match().candidates[0].snapshot.referenceId).toBe('987'));
+});
