@@ -1,16 +1,22 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../../settings/presentation/providers/communication_settings_provider.dart';
+import '../../../cheques/presentation/providers/active_cheques_provider.dart';
+import '../../../cash_payments/presentation/providers/active_cash_payments_provider.dart';
+import '../../../dashboard/presentation/providers/dashboard_provider.dart';
 import '../../data/manager_invoices_repository.dart';
 
-class FinancialRecoveryPage extends StatefulWidget {
+class FinancialRecoveryPage extends ConsumerStatefulWidget {
   const FinancialRecoveryPage({super.key, required this.repository});
   final ManagerInvoicesRepository repository;
   @override
-  State<FinancialRecoveryPage> createState() => _FinancialRecoveryPageState();
+  ConsumerState<FinancialRecoveryPage> createState() => _FinancialRecoveryPageState();
 }
 
-class _FinancialRecoveryPageState extends State<FinancialRecoveryPage> {
+class _FinancialRecoveryPageState extends ConsumerState<FinancialRecoveryPage> {
   Map<String,dynamic>? _record;
   bool _legacy = false;
+  int _fileRequests = 0;
   bool _loading = true;
   bool _sending = false;
   String? _message;
@@ -26,7 +32,8 @@ class _FinancialRecoveryPageState extends State<FinancialRecoveryPage> {
       final recovery = widget.repository.recovery;
       final legacy = await recovery.hasLegacySettlement();
       final record = await recovery.pending();
-      if (mounted) setState(() { _legacy=legacy; _record=record; _loading=false; });
+      final files = await recovery.attachments.confirmedRequests();
+      if (mounted) setState(() { _legacy=legacy; _record=record; _fileRequests=files.length; _loading=false; });
     } catch (_) {
       if (mounted) setState(() { _loading=false; _message='خواندن اطلاعات بازیابی انجام نشد. هیچ درخواست جدیدی ثبت نکنید.'; });
     }
@@ -37,6 +44,32 @@ class _FinancialRecoveryPageState extends State<FinancialRecoveryPage> {
     if (endpoint.endsWith('/receivables')) return 'مطالبه یا دریافت وجه';
     if (endpoint == '/sales-invoices/company') return 'فروش شرکتی';
     return 'عملیات مالی';
+  }
+  Future<void> _refreshPayments() async {
+    await ref.read(syncServiceProvider).syncNow();
+    if(!mounted)return;
+    await widget.repository.recovery.attachments.enqueueConfirmed();
+    if(!mounted)return;
+    await ref.read(syncServiceProvider).syncNow();
+    if(!mounted)return;
+    ref.invalidate(activeChequesProvider);
+    ref.invalidate(activeChequeLookupProvider);
+    ref.invalidate(activeCashPaymentsProvider);
+    ref.invalidate(activeCashPaymentLookupProvider);
+    ref.invalidate(closedChequeCommitmentsProvider);
+    ref.invalidate(dashboardSummaryProvider);
+    ref.invalidate(unregisteredChequesCardProvider);
+  }
+  Future<void> _retryFiles() async {
+    if(_sending)return;
+    setState(()=>_sending=true);
+    try{
+      await _refreshPayments();
+      await _load();
+      if(mounted)setState(()=>_message='پیوست‌ها به صف همگام‌سازی منتقل شدند؛ وضعیت ارسال را در صف بررسی کنید.');
+    }catch(_){
+      if(mounted)setState(()=>_message='بازیابی پیوست کامل نشد. فایل‌ها محفوظ هستند.');
+    }finally{if(mounted)setState(()=>_sending=false);}
   }
   Future<void> _retry() async {
     if (_sending || _legacy || _record == null) return;
@@ -51,8 +84,10 @@ class _FinancialRecoveryPageState extends State<FinancialRecoveryPage> {
     try {
       await widget.repository.recovery.retry();
       if (!mounted) return;
+      var refreshed=true;
+      try { await _refreshPayments(); } catch (_) { refreshed=false; }
       await _load();
-      if (mounted) setState(() => _message='ثبت عملیات در سرور تأیید شد. مانده و سوابق را بازخوانی کنید.');
+      if (mounted) setState(() => _message=refreshed?'ثبت عملیات در سرور تأیید شد؛ پیوست‌ها در صف ارسال قرار گرفتند.':'ثبت عملیات تأیید شد؛ بازخوانی یا پیوست‌ها کامل نشد. پرداخت را تکرار نکنید.');
     } catch (_) {
       if (mounted) setState(() => _message='نتیجه قطعی دریافت نشد؛ درخواست حفظ شده است. پیش از ثبت مجدد، وضعیت را بررسی کنید.');
     } finally {
@@ -80,7 +115,8 @@ class _FinancialRecoveryPageState extends State<FinancialRecoveryPage> {
           const SizedBox(height:12),
           FilledButton.icon(onPressed:_sending||_legacy?null:_retry,icon:const Icon(Icons.restore),label:Text(_sending?'در حال بررسی...':'بررسی و بازیابی همان عملیات')),
         ]))),
-        if(!_legacy&&body==null&&_message==null) const Text('عملیات مالی ناتمام برای این سرور وجود ندارد.'),
+        if(_fileRequests>0) Card(child:ListTile(title:Text('پیوست‌های در انتظار بازیابی: $_fileRequests تسویه'),subtitle:const Text('پرداخت ثبت شده؛ فقط پیوست‌ها بازیابی می‌شوند.'),trailing:IconButton(onPressed:_sending?null:_retryFiles,icon:const Icon(Icons.sync),tooltip:'بازیابی پیوست‌ها'))),
+        if(!_legacy&&body==null&&_fileRequests==0&&_message==null) const Text('عملیات مالی ناتمام برای این سرور وجود ندارد.'),
         if(_message!=null) Padding(padding:const EdgeInsets.all(12),child:Text(_message!)),
         const SizedBox(height:12),
         const Text('درخواست بدون تأیید شما ارسال نمی‌شود. اطلاعات تأییدنشده به‌صورت خودکار حذف نمی‌شوند.'),

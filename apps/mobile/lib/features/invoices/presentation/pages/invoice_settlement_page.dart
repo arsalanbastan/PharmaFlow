@@ -1,4 +1,7 @@
 import 'dart:math';
+import '../../../../core/network/settlement_attachment_recovery.dart';
+import '../../../cash_payments/presentation/widgets/cash_payment_attachment_section.dart';
+import '../../../cheques/presentation/widgets/cheque_attachment_section.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -24,6 +27,7 @@ class _ExtraCheque {
   final sayad = TextEditingController();
   String? bankId;
   Jalali? due;
+  List<ChequeAttachmentDraft> drafts = const [];
   void dispose() { amount.dispose(); number.dispose(); sayad.dispose(); }
 }
 
@@ -47,6 +51,8 @@ class _InvoiceSettlementPageState extends ConsumerState<InvoiceSettlementPage> {
   final _chequeNumberController = TextEditingController();
   final _sayadController = TextEditingController();
   bool _notesInitialized = false;
+  List<ChequeAttachmentDraft> _chequeDrafts = const [];
+  List<CashPaymentAttachmentDraft> _cashDrafts = const [];
   final _cashAmountController = TextEditingController();
   final _trackingNumberController = TextEditingController();
   final _discountController = TextEditingController();
@@ -104,10 +110,16 @@ class _InvoiceSettlementPageState extends ConsumerState<InvoiceSettlementPage> {
       if (!mounted) return;
       setState(() => _pendingRequest=null);
       var refreshed = false;
+      var filesQueued = true;
       try {
         final result = await ref.read(syncServiceProvider).syncNow();
         refreshed = result.performedServerCheck && !result.hasFailures && !result.serverUnavailable;
       } catch (_) { /* Payment already committed: never retry because refresh failed. */ }
+      try {
+        if (await widget.repository.recovery.attachments.enqueueConfirmed() > 0 && mounted) {
+          await ref.read(syncServiceProvider).syncNow();
+        }
+      } catch (_) { filesQueued = false; }
       if (!mounted) return;
       ref.invalidate(activeChequesProvider);
       ref.invalidate(activeChequeLookupProvider);
@@ -116,7 +128,7 @@ class _InvoiceSettlementPageState extends ConsumerState<InvoiceSettlementPage> {
       ref.invalidate(closedChequeCommitmentsProvider);
       ref.invalidate(dashboardSummaryProvider);
       ref.invalidate(unregisteredChequesCardProvider);
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(refreshed ? 'پرداخت فاکتورها با موفقیت ثبت شد.' : 'پرداخت در سرور ثبت شد؛ همگام‌سازی لیست‌ها کامل نشد. پرداخت را تکرار نکنید.')));
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(!filesQueued ? 'پرداخت ثبت شد؛ پیوست‌ها در مرکز بازیابی مالی محفوظ هستند. پرداخت را تکرار نکنید.' : refreshed ? 'پرداخت فاکتورها با موفقیت ثبت شد.' : 'پرداخت در سرور ثبت شد؛ همگام‌سازی لیست‌ها کامل نشد. پرداخت را تکرار نکنید.')));
       Navigator.of(context).pop(true);
     } catch (_) {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('نتیجه پرداخت تأیید نشد؛ همان درخواست را بررسی کنید.')));
@@ -811,6 +823,12 @@ class _InvoiceSettlementPageState extends ConsumerState<InvoiceSettlementPage> {
         if (_notesController.text.trim().isNotEmpty)
           'notes': _notesController.text.trim(),
       };
+      final files = <SettlementFile>[
+        if (_useCash) for(final f in _cashDrafts) (chequeIndex:-1,kind:f.kind.name,fileName:f.fileName,mimeType:f.mimeType,fileSize:f.fileSize,sha256:f.sha256,localPath:f.localPath),
+        if (_useCheque) for(final f in _chequeDrafts) (chequeIndex:0,kind:f.kind.name,fileName:f.fileName,mimeType:f.mimeType,fileSize:f.fileSize,sha256:f.sha256,localPath:f.localPath),
+        if (_useCheque) for(var i=0;i<_extraCheques.length;i++) for(final f in _extraCheques[i].drafts) (chequeIndex:i+1,kind:f.kind.name,fileName:f.fileName,mimeType:f.mimeType,fileSize:f.fileSize,sha256:f.sha256,localPath:f.localPath),
+      ];
+      await widget.repository.recovery.attachments.stage(request['requestId'] as String,files);
       if (!mounted) return;
       setState(() { _pendingRequest = request; _saving = false; });
       await _sendPending();
@@ -827,8 +845,8 @@ class _InvoiceSettlementPageState extends ConsumerState<InvoiceSettlementPage> {
   Widget build(BuildContext context) {
     return Directionality(
       textDirection: TextDirection.rtl,
-      child: Scaffold(
-        appBar: AppBar(title: const Text('تسویه فاکتورهای انتخابی')),
+      child: PopScope(canPop:!_saving,child: Scaffold(
+        appBar: AppBar(automaticallyImplyLeading:!_saving,title: const Text('تسویه فاکتورهای انتخابی')),
         body: _checkingPending ? const Center(child: CircularProgressIndicator()) :
           _pendingReadFailed ? Center(child: TextButton(onPressed: _restorePending, child: const Text('درخواست قبلی را در مرکز بازیابی حسابداری بررسی کنید؛ تلاش مجدد'))) :
           _pendingRequest != null ? Center(child: Padding(padding: const EdgeInsets.all(24), child: Column(
@@ -862,7 +880,7 @@ class _InvoiceSettlementPageState extends ConsumerState<InvoiceSettlementPage> {
             return _buildForm(snapshot.data!);
           },
         ),
-      ),
+      )),
     );
   }
 
@@ -1262,6 +1280,7 @@ class _InvoiceSettlementPageState extends ConsumerState<InvoiceSettlementPage> {
         validator: (v) => v == null || v.trim().isEmpty ? 'شماره چک را وارد کنید' : null),
       const SizedBox(height: 8),
       _sayadField(c.sayad),
+      ChequeAttachmentSection(key:ObjectKey(c),chequeId:null,onDraftsChanged:(files)=>c.drafts=files),
       const SizedBox(height: 8),
       _bankField(accounts: data.bankAccounts, value: c.bankId, label: 'حساب صادرکننده چک', onChanged: (v) { setState(() => c.bankId = v); _suggestNumber(v,c.number); }),
       _dateButton(label: 'سررسید چک', value: c.due, onPressed: () async {
@@ -1282,6 +1301,7 @@ class _InvoiceSettlementPageState extends ConsumerState<InvoiceSettlementPage> {
         validator: (v) => v == null || v.trim().isEmpty ? 'شماره چک را وارد کنید' : null),
       const SizedBox(height: 8),
       _sayadField(_sayadController),
+      ChequeAttachmentSection(key:const ValueKey('main-cheque-attachments'),chequeId:null,onDraftsChanged:(files)=>_chequeDrafts=files),
       const SizedBox(height: 8),
       _amountField(controller: _chequeAmountController, label: 'مبلغ چک (ریال)', isRequired: true),
       Row(children: [
@@ -1356,6 +1376,7 @@ class _InvoiceSettlementPageState extends ConsumerState<InvoiceSettlementPage> {
               value: _cashDate,
               onPressed: () => _pickDate(field: 'cash'),
             ),
+            CashPaymentAttachmentSection(key:const ValueKey('settlement-cash-attachments'),cashPaymentId:null,onDraftsChanged:(files)=>_cashDrafts=files),
           ],
         ),
       ),

@@ -1,11 +1,13 @@
 import 'dart:convert';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'api_client.dart';
+import 'settlement_attachment_recovery.dart';
 
 /// One unresolved operation per API connection on this device. No silent replay.
 class FinancialRecovery {
   FinancialRecovery(this.client);
   final ApiClient client;
+  SettlementAttachmentRecovery get attachments => SettlementAttachmentRecovery(client.financialRecoveryScope);
   static const _storage = FlutterSecureStorage();
   static bool _busy = false;
   String get _key => 'financial_pending_v2_${base64Url.encode(utf8.encode(client.financialRecoveryScope))}';
@@ -43,6 +45,9 @@ class FinancialRecovery {
       if (existing == null) await _storage.write(key:_key,value:jsonEncode(record));
       final result = await client.post(endpoint,body:body);
       if (result is! Map<String,dynamic>) throw StateError('Unconfirmed financial response.');
+      if (endpoint == '/invoices/settlement' && body['requestId'] is String) {
+        await attachments.recordResult(body['requestId'] as String,result);
+      }
       await _storage.delete(key:_key);
       return result;
     } finally { _busy = false; }
