@@ -19,13 +19,8 @@ jobs:
           - app: mobile
             name: Manager
             package: com.example.pharmaflow
-            version: '1.0.27'
-            code: '28'
-          - app: staff
-            name: Staff
-            package: com.example.pharmaflow.staff
-            version: '1.0.7'
-            code: '12'
+            version: '1.0.28'
+            code: '29'
     env:
       PHARMAFLOW_UNSIGNED_CI: '1'
       APP_DIR: apps/${{ matrix.app }}
