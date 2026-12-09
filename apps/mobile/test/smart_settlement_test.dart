@@ -25,6 +25,11 @@ void main(){
     expect(plans.single.cash,BigInt.from(20));
     expect(smartSettlementPlans(total:BigInt.from(100),targetMoment:BigInt.from(2000),cashDay:0,periods:[p(35,0,100)],maxCashPercent:19,graceDays:10),isEmpty);
   });
+  test('excludes cheque dates whose grace-adjusted maturity precedes cash',(){
+    final plans=smartSettlementPlans(total:BigInt.from(100),targetMoment:BigInt.from(1000),cashDay:10,periods:[p(15,0,100),p(20,0,100)],graceDays:10);
+    expect(plans,isNotEmpty);
+    expect(plans.every((plan)=>plan.cheques.every((c)=>c.period.day>=20)),isTrue);
+  });
   test('rejects excessive cash and insufficient capacity',(){
     expect(smartSettlementPlans(total:BigInt.from(100),targetMoment:BigInt.from(2000),cashDay:0,periods:[p(40,0,100)]),isEmpty);
     expect(smartSettlementPlans(total:BigInt.from(100),targetMoment:BigInt.from(2000),cashDay:0,periods:[p(20,90,100)]),isEmpty);

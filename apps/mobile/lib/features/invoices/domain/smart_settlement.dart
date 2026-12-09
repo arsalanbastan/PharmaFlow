@@ -22,7 +22,7 @@ List<SmartPlan> smartSettlementPlans({
   // Grace is granted on the remaining cheque balance only, not cash.
   final grace = BigInt.from(graceDays);
   final maxCash = _min(total-BigInt.one,total*BigInt.from(maxCashPercent)~/BigInt.from(100));
-  final dates = periods.where((p)=>p.day>=cashDay && _capacity(p)>BigInt.zero && p.limit>BigInt.zero).toList()
+  final dates = periods.where((p)=>p.day-graceDays>=cashDay && _capacity(p)>BigInt.zero && p.limit>BigInt.zero).toList()
     ..sort((a,b)=>a.day.compareTo(b.day));
   final plans = <SmartPlan>[];
   BigInt moment(BigInt cash, BigInt first, int d1, int d2) =>

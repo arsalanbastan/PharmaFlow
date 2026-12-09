@@ -21,7 +21,7 @@ class FinancialRecovery {
 
   Future<Map<String,dynamic>?> pending() async {
     final raw = await _storage.read(key:_key);
-    if (raw == null) return null;
+    if (raw == null) return attachments.stagedRequest();
     final value = Map<String,dynamic>.from(jsonDecode(raw) as Map);
     if (value['scope'] != client.financialRecoveryScope ||
         value['endpoint'] is! String || !_allowed(value['endpoint'] as String) ||
@@ -42,7 +42,7 @@ class FinancialRecovery {
       if (existing != null && jsonEncode(existing) != jsonEncode(record)) {
         throw StateError('Recover the previous financial operation before creating another.');
       }
-      if (existing == null) await _storage.write(key:_key,value:jsonEncode(record));
+      await _storage.write(key:_key,value:jsonEncode(record));
       final result = await client.post(endpoint,body:body);
       if (result is! Map<String,dynamic>) throw StateError('Unconfirmed financial response.');
       if (endpoint == '/invoices/settlement' && body['requestId'] is String) {

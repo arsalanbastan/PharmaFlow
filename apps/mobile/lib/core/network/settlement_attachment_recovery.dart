@@ -26,7 +26,7 @@ class SettlementAttachmentRecovery {
     final raw=await _storage.read(key:_key(id));
     return raw==null?null:Map<String,dynamic>.from(jsonDecode(raw) as Map);
   }
-  Future<void> stage(String id,List<SettlementFile> files) async {
+  Future<void> stage(String id,List<SettlementFile> files,Map<String,dynamic> body) async {
     if(files.isEmpty)return;
     if(await _read(id)!=null)throw StateError('Attachment request already staged.');
     final dir=Directory(p.join((await getApplicationDocumentsDirectory()).path,'settlement_files',id));
@@ -42,7 +42,7 @@ class SettlementAttachmentRecovery {
         if(hash!=f.sha256.toLowerCase())throw StateError('Attachment checksum mismatch.');
         manifest.add({'uuid':uuid,'index':f.chequeIndex,'kind':f.kind,'name':f.fileName,'mime':f.mimeType,'size':f.fileSize,'sha':hash,'path':dest.path});
       }
-      await _storage.write(key:_key(id),value:jsonEncode({'scope':scope,'files':manifest}));
+      await _storage.write(key:_key(id),value:jsonEncode({'scope':scope,'files':manifest,'body':body}));
     }catch(_){
       // Do not remove files if a manifest write may have succeeded.
       rethrow;
@@ -61,6 +61,20 @@ class SettlementAttachmentRecovery {
       f['parent']=parent;
     }
     await _storage.write(key:_key(id),value:jsonEncode(record));
+  }
+  Future<Map<String,dynamic>?> stagedRequest() async {
+    final all=await _storage.readAll();
+    Map<String,dynamic>? pending;
+    for(final e in all.entries){
+      if(!e.key.startsWith(_prefix))continue;
+      final m=jsonDecode(e.value) as Map;
+      if(m['scope']!=scope)throw StateError('Attachment scope mismatch.');
+      final files=m['files'] as List;
+      if(files.isEmpty||files.every((f)=>(f as Map)['parent'] is String))continue;
+      if(m['body'] is! Map||pending!=null)throw StateError('Unresolved attachment manifest requires reconciliation.');
+      pending={'scope':scope,'endpoint':'/invoices/settlement','body':m['body']};
+    }
+    return pending;
   }
   Future<List<String>> confirmedRequests() async {
     final all=await _storage.readAll();

@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:pharmaflow/core/network/api_client.dart';
@@ -50,6 +51,18 @@ void main() {
     expect(await FinancialRecovery(b).pending(),isNull);
     await expectLater(FinancialRecovery(b).retry(),throwsStateError);
     expect(b.calls,0);
+  });
+  test('staged files recover the original request before the first POST',() async {
+    final client=_Client('https://test-a.invalid/api/v1');
+    final prefix='settlement_files_v1_${base64Url.encode(utf8.encode(client.scope))}_';
+    FlutterSecureStorage.setMockInitialValues({
+      '${prefix}request-a':jsonEncode({'scope':client.scope,'body':request,'files':[{'index':-1,'uuid':'file-a'}]})
+    });
+    final recovery=FinancialRecovery(client);
+    expect((await recovery.pending())?['body'],request);
+    expect(client.calls,0);
+    await expectLater(recovery.submit('/invoices/settlement',{'requestId':'other'}),throwsStateError);
+    expect(client.calls,0);
   });
   test('legacy request prevents new submission',() async {
     FlutterSecureStorage.setMockInitialValues({FinancialRecovery.legacyKey:'{}'});

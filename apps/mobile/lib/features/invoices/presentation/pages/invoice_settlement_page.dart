@@ -828,7 +828,7 @@ class _InvoiceSettlementPageState extends ConsumerState<InvoiceSettlementPage> {
         if (_useCheque) for(final f in _chequeDrafts) (chequeIndex:0,kind:f.kind.name,fileName:f.fileName,mimeType:f.mimeType,fileSize:f.fileSize,sha256:f.sha256,localPath:f.localPath),
         if (_useCheque) for(var i=0;i<_extraCheques.length;i++) for(final f in _extraCheques[i].drafts) (chequeIndex:i+1,kind:f.kind.name,fileName:f.fileName,mimeType:f.mimeType,fileSize:f.fileSize,sha256:f.sha256,localPath:f.localPath),
       ];
-      await widget.repository.recovery.attachments.stage(request['requestId'] as String,files);
+      await widget.repository.recovery.attachments.stage(request['requestId'] as String,files,request);
       if (!mounted) return;
       setState(() { _pendingRequest = request; _saving = false; });
       await _sendPending();
