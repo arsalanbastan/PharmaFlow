@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'edge_preferences.dart';
 
 typedef QuickActionLauncher =
     Future<void> Function({required bool replaceCurrent});
@@ -11,6 +12,10 @@ class QuickActionsEdgePanel extends StatefulWidget {
     required this.onAddCashPayment,
     this.onAddPriceIncrease,
     this.onAddSalesInvoice,
+    this.preferences=const EdgePreferences(),
+    this.extraActions=const {},
+    this.onSettings,
+    this.onPositionChanged,
   });
 
   final Widget child;
@@ -18,6 +23,10 @@ class QuickActionsEdgePanel extends StatefulWidget {
   final QuickActionLauncher onAddCashPayment;
   final QuickActionLauncher? onAddPriceIncrease;
   final QuickActionLauncher? onAddSalesInvoice;
+  final EdgePreferences preferences;
+  final Map<String,QuickActionLauncher> extraActions;
+  final VoidCallback? onSettings;
+  final ValueChanged<double>? onPositionChanged;
 
   @override
   State<QuickActionsEdgePanel> createState() => _QuickActionsEdgePanelState();
@@ -38,6 +47,11 @@ class _QuickActionsEdgePanelState extends State<QuickActionsEdgePanel> {
   // -1 = top, 0 = center, 1 = bottom.
   double _handleAlignmentY = 0;
   double _dragStartAlignmentY = 0;
+  @override
+  void initState(){super.initState();_handleAlignmentY=widget.preferences.position;}
+  @override
+  void didUpdateWidget(covariant QuickActionsEdgePanel oldWidget){super.didUpdateWidget(oldWidget);if(oldWidget.preferences.position!=widget.preferences.position)_handleAlignmentY=widget.preferences.position;if(!widget.preferences.enabled)_isOpen=false;}
+  Map<String,QuickActionLauncher> get _actions=>{'cheque':widget.onAddCheque,'cash':widget.onAddCashPayment,if(widget.onAddPriceIncrease!=null)'price_create':widget.onAddPriceIncrease!,if(widget.onAddSalesInvoice!=null)'sales':widget.onAddSalesInvoice!,...widget.extraActions};
 
   void _toggle() {
     setState(() {
@@ -125,6 +139,8 @@ class _QuickActionsEdgePanelState extends State<QuickActionsEdgePanel> {
 
   @override
   Widget build(BuildContext context) {
+    final prefs=widget.preferences;
+    final actions=_actions;
     return Listener(
       behavior: HitTestBehavior.translucent,
       onPointerDown: _handlePointerDown,
@@ -132,18 +148,18 @@ class _QuickActionsEdgePanelState extends State<QuickActionsEdgePanel> {
         fit: StackFit.expand,
         children: [
           widget.child,
-          SafeArea(
+          if(prefs.enabled) SafeArea(
             child: LayoutBuilder(
               builder: (context, constraints) {
                 return Align(
-                  alignment: Alignment(1, _handleAlignmentY),
+                  alignment: Alignment(prefs.left?-1:1, _handleAlignmentY),
                   child: AnimatedSwitcher(
                     duration: const Duration(milliseconds: 220),
                     switchInCurve: Curves.easeOutCubic,
                     switchOutCurve: Curves.easeInCubic,
                     transitionBuilder: (child, animation) {
                       final offset = Tween<Offset>(
-                        begin: const Offset(0.35, 0),
+                        begin: Offset(prefs.left?-.35:.35, 0),
                         end: Offset.zero,
                       ).animate(animation);
 
@@ -156,20 +172,17 @@ class _QuickActionsEdgePanelState extends State<QuickActionsEdgePanel> {
                         ? _ExpandedPanel(
                             key: _expandedPanelKey,
                             onClose: _close,
-                            onAddCheque: () => _run(widget.onAddCheque),
-                            onAddCashPayment: () =>
-                                _run(widget.onAddCashPayment),
-                            onAddPriceIncrease:
-                                widget.onAddPriceIncrease == null
-                                ? null
-                                : () => _run(widget.onAddPriceIncrease!),
-                            onAddSalesInvoice: widget.onAddSalesInvoice == null
-                                ? null
-                                : () => _run(widget.onAddSalesInvoice!),
+                            preferences:prefs,
+                            actions: [for(final id in prefs.items) if(actions.containsKey(id)&&edgeCatalog.containsKey(id)) (id:id,callback:()=>_run(actions[id]!))],
+                            onSettings:widget.onSettings==null?null:(){_close();widget.onSettings!();},
+                            maxHeight:constraints.maxHeight,
                           )
                         : _CollapsedHandle(
                             key: const ValueKey('quick-actions-collapsed'),
                             onTap: _toggle,
+                            preferences:prefs,
+                            onSwipe:_toggle,
+                            onDragEnd:()=>widget.onPositionChanged?.call(_handleAlignmentY),
                             onLongPressStart: _startHandleDrag,
                             onLongPressMoveUpdate: (details) {
                               _updateHandleDrag(details, constraints.maxHeight);
@@ -192,11 +205,16 @@ class _CollapsedHandle extends StatelessWidget {
     required this.onTap,
     required this.onLongPressStart,
     required this.onLongPressMoveUpdate,
+    required this.preferences,
+    required this.onSwipe,
+    required this.onDragEnd,
   });
 
   final VoidCallback onTap;
   final GestureLongPressStartCallback onLongPressStart;
   final GestureLongPressMoveUpdateCallback onLongPressMoveUpdate;
+  final EdgePreferences preferences;
+  final VoidCallback onSwipe,onDragEnd;
 
   @override
   Widget build(BuildContext context) {
@@ -209,6 +227,8 @@ class _CollapsedHandle extends StatelessWidget {
         behavior: HitTestBehavior.opaque,
         onLongPressStart: onLongPressStart,
         onLongPressMoveUpdate: onLongPressMoveUpdate,
+        onLongPressEnd:(_)=>onDragEnd(),
+        onHorizontalDragEnd:(d){final v=d.primaryVelocity??0;if(preferences.left?v>50:v< -50)onSwipe();},
         child: Material(
           color: Colors.transparent,
           child: InkWell(
@@ -218,9 +238,9 @@ class _CollapsedHandle extends StatelessWidget {
             ),
             child: Container(
               width: 22,
-              height: 76,
+              height: preferences.size,
               decoration: BoxDecoration(
-                color: scheme.primary.withValues(alpha: 0.88),
+                color: scheme.primary.withValues(alpha: preferences.opacity),
                 borderRadius: const BorderRadius.horizontal(
                   left: Radius.circular(24),
                 ),
@@ -234,7 +254,7 @@ class _CollapsedHandle extends StatelessWidget {
               ),
               alignment: Alignment.center,
               child: Icon(
-                Icons.chevron_left_rounded,
+                preferences.left?Icons.chevron_right_rounded:Icons.chevron_left_rounded,
                 size: 18,
                 color: scheme.onPrimary,
               ),
@@ -247,93 +267,26 @@ class _CollapsedHandle extends StatelessWidget {
 }
 
 class _ExpandedPanel extends StatelessWidget {
-  const _ExpandedPanel({
-    super.key,
-    required this.onClose,
-    required this.onAddCheque,
-    required this.onAddCashPayment,
-    this.onAddPriceIncrease,
-    this.onAddSalesInvoice,
-  });
-
-  final VoidCallback onClose;
-  final VoidCallback onAddCheque;
-  final VoidCallback onAddCashPayment;
-  final VoidCallback? onAddPriceIncrease;
-  final VoidCallback? onAddSalesInvoice;
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-
-    return Material(
-      elevation: 10,
-      color: scheme.surface,
-      surfaceTintColor: scheme.surfaceTint,
-      borderRadius: const BorderRadius.horizontal(left: Radius.circular(24)),
-      clipBehavior: Clip.antiAlias,
-      child: SizedBox(
-        width: 205,
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(12, 10, 10, 12),
-          child: Directionality(
-            textDirection: TextDirection.rtl,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Row(
-                  children: [
-                    Expanded(
-                      child: Text(
-                        'میانبرها',
-                        textAlign: TextAlign.right,
-                        style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                          fontWeight: FontWeight.w800,
-                        ),
-                      ),
-                    ),
-                    IconButton(
-                      visualDensity: VisualDensity.compact,
-                      onPressed: onClose,
-                      icon: const Icon(Icons.close_rounded),
-                    ),
-                  ],
-                ),
-                const Divider(height: 10),
-                _QuickActionTile(
-                  icon: Icons.receipt_long_outlined,
-                  label: 'ثبت چک',
-                  onTap: onAddCheque,
-                ),
-                const SizedBox(height: 6),
-                _QuickActionTile(
-                  icon: Icons.account_balance_outlined,
-                  label: 'ثبت واریزی',
-                  onTap: onAddCashPayment,
-                ),
-                if (onAddPriceIncrease != null) ...[
-                  const SizedBox(height: 6),
-                  _QuickActionTile(
-                    icon: Icons.trending_up,
-                    label: 'ثبت افزایش قیمت',
-                    onTap: onAddPriceIncrease!,
-                  ),
-                ],
-                if (onAddSalesInvoice != null) ...[
-                  const SizedBox(height: 6),
-                  _QuickActionTile(
-                    icon: Icons.point_of_sale_outlined,
-                    label: 'فاکتور فروش',
-                    onTap: onAddSalesInvoice!,
-                  ),
-                ],
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
+ const _ExpandedPanel({super.key,required this.onClose,required this.preferences,required this.actions,required this.maxHeight,this.onSettings});
+ final VoidCallback onClose;
+ final VoidCallback? onSettings;
+ final EdgePreferences preferences;
+ final List<({String id,VoidCallback callback})> actions;
+ final double maxHeight;
+ @override
+ Widget build(BuildContext context){
+  final scheme=Theme.of(context).colorScheme;
+  return Material(elevation:12,color:scheme.surface,borderRadius:BorderRadius.horizontal(left:Radius.circular(preferences.left?0:24),right:Radius.circular(preferences.left?24:0)),clipBehavior:Clip.antiAlias,
+   child:ConstrainedBox(constraints:BoxConstraints(maxHeight:maxHeight,maxWidth:preferences.compact?100:230),child:Padding(padding:const EdgeInsets.all(10),child:Directionality(textDirection:TextDirection.rtl,child:Column(mainAxisSize:MainAxisSize.min,children:[
+    if(!preferences.compact)Row(children:[const Expanded(child:Text('میانبرها',style:TextStyle(fontWeight:FontWeight.w800))),if(onSettings!=null)IconButton(tooltip:'تنظیمات پنل',onPressed:onSettings,icon:const Icon(Icons.tune)),IconButton(tooltip:'بستن',onPressed:onClose,icon:const Icon(Icons.close))])
+    else Row(mainAxisAlignment:MainAxisAlignment.spaceEvenly,children:[if(onSettings!=null)IconButton(visualDensity:VisualDensity.compact,tooltip:'تنظیمات پنل',onPressed:onSettings,icon:const Icon(Icons.tune,size:18)),IconButton(visualDensity:VisualDensity.compact,tooltip:'بستن',onPressed:onClose,icon:const Icon(Icons.close,size:18))]),
+    const Divider(height:8),
+    Flexible(child:SingleChildScrollView(child:Column(mainAxisSize:MainAxisSize.min,children:[
+     if(actions.isEmpty)const Text('میانبری انتخاب نشده است.'),
+     for(final a in actions)Padding(padding:const EdgeInsets.only(bottom:6),child:preferences.compact?Tooltip(message:edgeCatalog[a.id]!.label,child:IconButton.filledTonal(onPressed:a.callback,icon:Icon(edgeCatalog[a.id]!.icon),tooltip:edgeCatalog[a.id]!.label)): _QuickActionTile(icon:edgeCatalog[a.id]!.icon,label:edgeCatalog[a.id]!.label,onTap:a.callback)),
+    ]))),
+   ])))));
+ }
 }
 
 class _QuickActionTile extends StatelessWidget {

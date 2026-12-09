@@ -21,6 +21,16 @@ import 'core/theme/app_text_styles.dart';
 import 'features/cash_payments/presentation/pages/cash_payment_form_page.dart';
 import 'features/cheques/presentation/pages/cheque_form_page.dart';
 import 'shared/quick_actions/quick_actions_edge_panel.dart';
+import 'shared/quick_actions/edge_preferences.dart';
+import 'shared/quick_actions/edge_settings_page.dart';
+import 'features/reports/presentation/pages/unallocated_payments_report_page.dart';
+import 'features/cheques/presentation/pages/cheque_list_page.dart';
+import 'features/cash_payments/presentation/pages/cash_payment_list_page.dart';
+import 'features/company/presentation/pages/company_list_page.dart';
+import 'features/bank_accounts/presentation/pages/bank_account_list_page.dart';
+import 'features/invoices/presentation/pages/invoices_page.dart';
+import 'features/catalog/presentation/pages/catalog_page.dart';
+import 'features/settings/presentation/pages/settings_page.dart';
 import 'core/update/app_update_service.dart';
 import 'features/settings/presentation/pages/software_update_settings_page.dart';
 import 'features/settings/presentation/providers/communication_settings_provider.dart';
@@ -472,7 +482,35 @@ class PharmaFlowApp extends StatelessWidget {
                 }
               }
 
+              return Consumer(builder:(context,ref,_) {
+              final prefs=ref.watch(edgePreferencesProvider);
+              Future<void> navigate(String path,bool replace) async {
+                if(replace && AppRouter.rootNavigatorKey.currentState?.canPop()==true) AppRouter.rootNavigatorKey.currentState!.pop();
+                AppRouter.router.go(path);
+              }
               return QuickActionsEdgePanel(
+                preferences:prefs,
+                onPositionChanged:(v)async{try{await ref.read(edgePreferencesProvider.notifier).update(ref.read(edgePreferencesProvider).copyWith(position:v));}catch(_){showDenied('ذخیره موقعیت پنل انجام نشد.');}},
+                onSettings:()=>openForm(const EdgeSettingsPage(),false),
+                extraActions:{
+                  'orders':({required replaceCurrent})=>navigate('/orders',replaceCurrent),
+                  'connect':({required replaceCurrent})=>navigate('/connect',replaceCurrent),
+                  'price_list':({required replaceCurrent})=>navigate('/price-increases',replaceCurrent),
+                  if(user.isManager)...{
+                    'accounting':({required bool replaceCurrent})=>navigate('/accounting',replaceCurrent),
+                    'reports':({required bool replaceCurrent})=>navigate('/reports',replaceCurrent),
+                    'credit':({required bool replaceCurrent})=>openForm(const UnallocatedPaymentsReportPage(),replaceCurrent),
+                    'cheque_list':({required bool replaceCurrent})=>openForm(const ChequeListPage(),replaceCurrent),
+                    'cash_list':({required bool replaceCurrent})=>openForm(const CashPaymentListPage(),replaceCurrent),
+                    'companies':({required bool replaceCurrent})=>openForm(const CompanyListPage(),replaceCurrent),
+                    'banks':({required bool replaceCurrent})=>openForm(const BankAccountListPage(),replaceCurrent),
+                    'invoices':({required bool replaceCurrent})=>openForm(const InvoicesPage(),replaceCurrent),
+                    'catalog':({required bool replaceCurrent})=>openForm(const CatalogPage(),replaceCurrent),
+                    'calendar':({required bool replaceCurrent})=>navigate('/jalali-calendar',replaceCurrent),
+                    'sync':({required bool replaceCurrent})=>navigate('/sync-failures',replaceCurrent),
+                    'settings':({required bool replaceCurrent})=>openForm(const SettingsPage(),replaceCurrent),
+                  },
+                },
                 child: child ?? const SizedBox.shrink(),
                 onAddSalesInvoice: ({required replaceCurrent}) =>
                     openForm(const SalesInvoicesPage(), replaceCurrent),
@@ -531,6 +569,7 @@ class PharmaFlowApp extends StatelessWidget {
                   }
                 },
               );
+              });
             },
           ),
         );

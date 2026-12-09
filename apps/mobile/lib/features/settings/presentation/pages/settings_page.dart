@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 
 import '../../../../core/auth/manager_app_auth_gate.dart';
 
+import '../../../../shared/quick_actions/edge_settings_page.dart';
 import 'commitment_threshold_settings_page.dart';
 import 'smart_settlement_settings_page.dart';
 import 'notification_settings_page.dart';
@@ -43,6 +44,7 @@ class SettingsPage extends StatelessWidget {
         body: ListView(
           children: [
             const TextSizeSettingsTile(),
+            ListTile(leading:const Icon(Icons.view_sidebar_outlined),title:const Text('پنل میانبر'),subtitle:const Text('انتخاب و ترتیب میانبرها، موقعیت و ظاهر دستگیره'),onTap:()=>Navigator.of(context).push(MaterialPageRoute(builder:(_)=>const EdgeSettingsPage()))),
             ListTile(leading: const Icon(Icons.auto_awesome), title: const Text('پیشنهاد هوشمند پرداخت'), subtitle: const Text('حداکثر سهم نقدی در پیشنهادهای حسابداری'), onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const SmartSettlementSettingsPage()))),
             ListTile(
               leading: const Icon(Icons.wifi_tethering_outlined),

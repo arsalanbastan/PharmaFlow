@@ -3,8 +3,18 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pharmaflow/shared/quick_actions/quick_actions_edge_panel.dart';
+import 'package:pharmaflow/shared/quick_actions/edge_preferences.dart';
 
 void main() {
+  testWidgets('disabled panel has no handle', (tester) async {
+    await tester.pumpWidget(MaterialApp(home:QuickActionsEdgePanel(preferences:const EdgePreferences(enabled:false),onAddCheque:({required replaceCurrent})async{},onAddCashPayment:({required replaceCurrent})async{},child:const SizedBox.expand())));
+    expect(find.byKey(const ValueKey('quick-actions-collapsed')),findsNothing);
+  });
+  testWidgets('selected actions respect order and exclude unselected ones',(tester)async{
+    await tester.pumpWidget(MaterialApp(home:QuickActionsEdgePanel(preferences:const EdgePreferences(items:['cash']),onAddCheque:({required replaceCurrent})async{},onAddCashPayment:({required replaceCurrent})async{},child:const SizedBox.expand())));
+    await tester.tap(find.byKey(const ValueKey('quick-actions-collapsed')));await tester.pumpAndSettle();
+    expect(find.text('ثبت واریزی'),findsOneWidget);expect(find.text('ثبت چک'),findsNothing);
+  });
   testWidgets('outside tap closes panel and still reaches underlying control', (
     tester,
   ) async {
