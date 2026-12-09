@@ -42,6 +42,18 @@ class ManagerInvoicesRepository {
     return ManagerInvoicePage.fromJson(payload);
   }
 
+  Future<List<Map<String,dynamic>>> unallocatedPayments() async {
+    final payload=await _apiClient.get('${ApiConstants.invoicesEndpoint}/accounting/unallocated-payments');
+    if(payload is! List)throw const ApiDecodingException('Invalid available payment report.');
+    return payload.map((r)=>Map<String,dynamic>.from(r as Map)).toList();
+  }
+
+  Future<Map<String,dynamic>> unallocatedPaymentDetails(String kind,String id) async {
+    final payload=await _apiClient.get('${ApiConstants.invoicesEndpoint}/accounting/unallocated-payments/$kind/$id');
+    if(payload is! Map<String,dynamic>)throw const ApiDecodingException('Invalid payment details.');
+    return payload;
+  }
+
   Future<Map<String, dynamic>> accountingSummary(String companyId, int year) async {
     final payload = await _apiClient.get(
       '${ApiConstants.invoicesEndpoint}/accounting/summary',

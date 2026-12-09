@@ -5,6 +5,7 @@ import '../../../dashboard/presentation/pages/jalali_commitment_calendar_page.da
 import '../../../../shared/app_shell/app_bottom_navigation.dart';
 import '../../../../shared/app_shell/app_scaffold.dart';
 import 'activity_report_page.dart';
+import 'unallocated_payments_report_page.dart';
 import 'bank_account_summary_report_page.dart';
 import 'company_account_activity_report_page.dart';
 import 'company_performance_report_page.dart';
@@ -33,6 +34,7 @@ class ReportsPage extends StatelessWidget {
         body: ListView(
           padding: const EdgeInsets.fromLTRB(12, 12, 12, 16),
           children: [
+            _ReportShortcutCard(title:'پرداخت‌های تخصیص‌نیافته',subtitle:'اعتبار باقی‌مانده چک و واریز • اتصال به فاکتور • Excel / PDF',icon:Icons.link,onTap:()=>Navigator.of(context).push(MaterialPageRoute(builder:(_)=>const UnallocatedPaymentsReportPage()))),
             _ReportShortcutCard(
               title: 'گزارش دوره‌ای تعهدات',
               subtitle: 'دوره‌های تعهدات با فیلتر تاریخ و خروجی Excel / PDF',

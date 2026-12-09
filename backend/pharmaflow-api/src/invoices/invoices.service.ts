@@ -599,6 +599,47 @@ export class InvoicesService {
     );
   }
 
+  // Read authoritative available credit, including partially allocated payments.
+  async unallocatedPayments() {
+    return this.prisma.$transaction(async tx => {
+      const [cheques, cash] = await Promise.all([
+        tx.cheque.findMany({where:{deletedAt:null,company:{deletedAt:null},AND:[
+          {OR:[{clearingStatus:null},{clearingStatus:{notIn:['BOUNCED','VOIDED']}}]},
+          {OR:[{status:null},{status:{notIn:['CANCELLED','Cancelled','BOUNCED','VOIDED']}}]},
+        ]},select:{id:true,amount:true,chequeNumber:true,chequeDate:true,dueDate:true,company:{select:{id:true,name:true}},invoiceAllocations:{select:{amount:true}}}}),
+        tx.cashPayment.findMany({where:{deletedAt:null,company:{deletedAt:null}},select:{id:true,amount:true,paymentDate:true,trackingNumber:true,company:{select:{id:true,name:true}},invoiceAllocations:{select:{amount:true}}}}),
+      ]);
+      const credit=(p:{amount:Prisma.Decimal;invoiceAllocations:{amount:Prisma.Decimal}[]})=>{
+        const allocated=p.invoiceAllocations.reduce((sum,a)=>sum.plus(a.amount),new Prisma.Decimal(0));
+        return {amount:p.amount.toString(),allocated:allocated.toString(),available:p.amount.minus(allocated).toString()};
+      };
+      return [
+        ...cheques.map(p=>({paymentId:p.id,kind:'CHEQUE',reference:p.chequeNumber,date:p.chequeDate,dueDate:p.dueDate,company:p.company,...credit(p)})),
+        ...cash.map(p=>({paymentId:p.id,kind:'CASH',reference:p.trackingNumber,date:p.paymentDate,dueDate:null,company:p.company,...credit(p)})),
+      ].filter(p=>new Prisma.Decimal(p.available).gt(0)).sort((a,b)=>b.date.getTime()-a.date.getTime()||a.paymentId.localeCompare(b.paymentId));
+    },{isolationLevel:Prisma.TransactionIsolationLevel.RepeatableRead});
+  }
+
+  async unallocatedPaymentDetails(kind:string,id:string) {
+    if(!UUID_PATTERN.test(id)||!['CHEQUE','CASH'].includes(kind))throw new BadRequestException('Invalid payment.');
+    return this.prisma.$transaction(async tx=>{
+      const payment=kind==='CHEQUE'
+        ?await tx.cheque.findFirst({where:{id,deletedAt:null,company:{deletedAt:null},AND:[
+          {OR:[{clearingStatus:null},{clearingStatus:{notIn:['BOUNCED','VOIDED']}}]},
+          {OR:[{status:null},{status:{notIn:['CANCELLED','Cancelled','BOUNCED','VOIDED']}}]},
+        ]},select:{id:true,companyId:true,amount:true,invoiceAllocations:{select:{amount:true,invoiceId:true,invoice:{select:{invoiceNumber:true,invoiceDate:true}}}}}})
+        :await tx.cashPayment.findFirst({where:{id,deletedAt:null,company:{deletedAt:null}},select:{id:true,companyId:true,amount:true,invoiceAllocations:{select:{amount:true,invoiceId:true,invoice:{select:{invoiceNumber:true,invoiceDate:true}}}}}});
+      if(!payment)throw new NotFoundException('Eligible payment not found.');
+      const allocated=payment.invoiceAllocations.reduce((sum,a)=>sum.plus(a.amount),new Prisma.Decimal(0));
+      const rows=await tx.arsenInvoice.findMany({where:{companyId:payment.companyId,factorDocType:1,isDeletedInArsen:false},select:this.settlementInvoiceSelect()});
+      return {
+        companyId:payment.companyId,available:payment.amount.minus(allocated).toString(),
+        history:payment.invoiceAllocations.map(a=>({invoiceId:a.invoiceId,invoiceNumber:a.invoice.invoiceNumber,invoiceDate:a.invoice.invoiceDate,amount:a.amount.toString()})),
+        invoices:rows.map(r=>({id:r.id,invoiceNumber:r.invoiceNumber,invoiceDate:r.invoiceDate,dueDate:invoiceDueDate(r),remainingAmount:this.paymentSummary(r).remainingAmount})).filter(r=>new Prisma.Decimal(r.remainingAmount).gt(0)).sort((a,b)=>(a.dueDate??'9999-12-31').localeCompare(b.dueDate??'9999-12-31')||a.id.localeCompare(b.id)),
+      };
+    },{isolationLevel:Prisma.TransactionIsolationLevel.RepeatableRead});
+  }
+
   async prepareSettlement(invoiceIdsText: string) {
     const invoiceIds = this.readInvoiceIds(invoiceIdsText);
     const [rows, bankAccounts] = await Promise.all([

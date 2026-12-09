@@ -41,6 +41,14 @@ export class InvoicesController {
     });
   }
 
+  @Get('accounting/unallocated-payments')
+  unallocatedPayments() { return this.invoices.unallocatedPayments(); }
+
+  @Get('accounting/unallocated-payments/:kind/:id')
+  unallocatedPaymentDetails(@Param('kind') kind:string,@Param('id') id:string) {
+    return this.invoices.unallocatedPaymentDetails(kind,id);
+  }
+
   @Get('settlement/prepare')
   prepareSettlement(@Query('invoiceIds') invoiceIds?: string) {
     return this.invoices.prepareSettlement(invoiceIds ?? '');
