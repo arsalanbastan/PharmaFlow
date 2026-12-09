@@ -6,6 +6,7 @@ import 'package:shamsi_date/shamsi_date.dart';
 
 import '../../../../shared/widgets/date_picker/financial_date_picker.dart';
 import '../../../cheques/presentation/utils/cheque_input_formatters.dart';
+import '../../../cheques/presentation/utils/cheque_text_utils.dart';
 import '../../data/manager_invoices_repository.dart';
 import '../../domain/manager_invoice_settlement.dart';
 import '../../domain/settlement_period_capacity.dart';
