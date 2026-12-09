@@ -59,6 +59,8 @@ class _InvoiceSettlementPageState extends ConsumerState<InvoiceSettlementPage> {
   String _paymentKey(ExistingSettlementPayment p) => '${p.kind}:${p.paymentId}';
   BigInt get _oldTotal => _oldPayments.values.fold<BigInt>(BigInt.zero, (a,b) => a+b);
   bool _showCombined = false;
+  int _combinedExtension = 0;
+  String? _combinedBasis;
   bool _autoBalance = true;
   bool _adjusting = false;
   InvoiceSettlementPreparation? _formData;
@@ -448,25 +450,136 @@ class _InvoiceSettlementPageState extends ConsumerState<InvoiceSettlementPage> {
   BigInt maxBigInt(BigInt a, BigInt b) => a>b?a:b;
   BigInt minBigInt(BigInt a, BigInt b) => a<b?a:b;
 
-  void _suggestCash(InvoiceSettlementPreparation data) {
-    final total = (_units(data.totalRemainingAmount) ?? BigInt.zero) - _oldTotal - (_units(_discountController.text) ?? BigInt.zero);
-    if (_oldTotal > BigInt.zero) {
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('با پرداخت قبلی، مبلغ نقدی را دستی انتخاب کنید؛ رأس جدید با تاریخ واقعی پرداخت‌ها محاسبه می‌شود.')));
-      setState(() { _useCash = true; _chequeDueDate = null; });
+  // Work in exact 1/10000 rial units; derive the base moment using the
+  // same invoice allocation and existing-payment dates as the settlement.
+  ({BigInt total, BigInt moment, int cashDay})? _combinedBasisFor(InvoiceSettlementPreparation data) {
+    final total = _units(data.totalRemainingAmount);
+    final discount = _discountController.text.trim().isEmpty ? BigInt.zero : _units(_discountController.text);
+    if (total == null || discount == null || _extraCheques.isNotEmpty) return null;
+    final net = total - discount - _oldTotal;
+    if (net <= BigInt.zero) return null;
+    final plan = _allocationPlan(data,total);
+    if (plan == null) return null;
+    int day(DateTime d) => DateTime.utc(d.year,d.month,d.day).millisecondsSinceEpoch ~/ 86400000;
+    var payable = net + _oldTotal;
+    var moment = BigInt.zero;
+    final rows = [...data.invoices];
+    if (_allocationOrder == 'OLDEST_DUE_FIRST') {
+      rows.sort((a,b) {
+        final cmp = (a.dueDate ?? '9999-12-31').compareTo(b.dueDate ?? '9999-12-31');
+        return cmp != 0 ? cmp : a.id.compareTo(b.id);
+      });
+    }
+    for (final row in rows) {
+      final allocated = minBigInt(payable,plan[row.id] ?? BigInt.zero);
+      if (allocated == BigInt.zero) continue;
+      final date = DateTime.tryParse(row.dueDate ?? '');
+      if (date == null) return null;
+      moment += allocated * BigInt.from(day(date));
+      payable -= allocated;
+    }
+    if (payable != BigInt.zero) return null;
+    for (final p in data.existingPayments) {
+      final amount = _oldPayments[_paymentKey(p)] ?? BigInt.zero;
+      if (amount == BigInt.zero) continue;
+      final date = DateTime.tryParse(p.kind == 'CHEQUE' ? (p.dueDate ?? '') : p.date);
+      if (date == null) return null;
+      moment -= amount * BigInt.from(day(date));
+    }
+    return (total:net,moment:moment,cashDay:day(_cashDate.toDateTime()));
+  }
+
+  int _baseDay(({BigInt total, BigInt moment, int cashDay}) b) =>
+    ((b.moment * BigInt.two + b.total) ~/ (b.total * BigInt.two)).toInt();
+
+  BigInt? _cashForDay(({BigInt total, BigInt moment, int cashDay}) b, int target) {
+    if (target <= b.cashDay) return null;
+    final numerator = b.total * BigInt.from(target) - b.moment;
+    if (numerator <= BigInt.zero) return BigInt.zero;
+    final denominator = BigInt.from(target-b.cashDay);
+    final cash = (numerator + denominator - BigInt.one) ~/ denominator;
+    // Round upward to whole rials so the proposed cheque is not later than its computed maturity.
+    final unit = BigInt.from(10000);
+    final rounded = ((cash + unit - BigInt.one) ~/ unit) * unit;
+    return rounded >= b.total ? null : rounded;
+  }
+
+  void _applyCombined(BigInt total, BigInt cash, {Jalali? due}) {
+    _adjusting = true;
+    try {
+      setState(() {
+        _useCheque = true;
+        _useCash = cash > BigInt.zero;
+        _autoBalance = true;
+        _chequeDueDate = due;
+        _setAmount(_cashAmountController,cash);
+        _setAmount(_chequeAmountController,total-cash);
+      });
+    } finally { _adjusting = false; }
+  }
+
+  void _suggestCash(InvoiceSettlementPreparation data, {int? extension}) {
+    final b = _combinedBasisFor(data);
+    if (b == null || _baseDay(b) <= b.cashDay) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('برای پیشنهاد ترکیبی، رأس معتبر و یک چک جدید لازم است. چک‌های اضافی را ابتدا جداگانه مدیریت کنید.')));
       return;
     }
-    if (total <= BigInt.zero) return;
-    final initial = _initialMaturity(data);
-    if (initial == null) return;
-    final days = initial.toDateTime().difference(_cashDate.toDateTime()).inDays;
-    if (days <= 0) return;
-    // Cash amount required to extend the remaining weighted maturity by ten days.
-    final cash = (total * BigInt.from(10) ~/ BigInt.from(days + 10) ~/ BigInt.from(10000)) * BigInt.from(10000);
-    if (cash <= BigInt.zero || cash >= total) return;
-    setState(() { _useCash = true; _autoBalance = true; _chequeDueDate = null; });
-    _adjusting = true; _setAmount(_cashAmountController,cash); _adjusting = false;
-    _balancePayments(data);
-    setState(() {});
+    final signature = '${b.total}:${b.moment}:${b.cashDay}';
+    final previous = _combinedBasis == signature ? _combinedExtension : 0;
+    final next = extension ?? (previous + 10);
+    final target = _baseDay(b) + next;
+    final cash = next == 0 ? BigInt.zero : _cashForDay(b,target);
+    if (cash == null || target.abs() > 100000) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('با افزایش بیشتر، مبلغ مؤثری برای صدور چک باقی نمی‌ماند؛ آخرین پیشنهاد معتبر حفظ شد.')));
+      return;
+    }
+    _combinedBasis = signature;
+    _combinedExtension = next;
+    _applyCombined(b.total,cash);
+  }
+
+  Widget _combinedCard(InvoiceSettlementPreparation data) {
+    final cash = _useCash ? _amount(_cashAmountController) : 0.0;
+    final cheque = _amount(_chequeAmountController) + _extraCheques.fold<double>(0,(sum,c)=>sum+_amount(c.amount));
+    final total = cash+cheque;
+    final share = total > 0 ? (cash/total).clamp(0.0,1.0).toDouble() : 0.0;
+    const gold = Color(0xFFD39A44);
+    const teal = Color(0xFF258B78);
+    final b = _combinedBasisFor(data);
+    final base = b == null ? null : Jalali.fromDateTime(DateTime.fromMillisecondsSinceEpoch(_baseDay(b)*86400000,isUtc:true));
+    final maturity = _computedMaturity(data);
+    final due = _chequeDueDate ?? _automaticDueDate(data);
+    final extension = base == null || maturity == null ? 0 : maturity.toDateTime().difference(base.toDateTime()).inDays;
+    return Card(child: Padding(padding:const EdgeInsets.all(14),child:Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
+      const Text('مدیریت پرداخت ترکیبی',style:TextStyle(fontSize:18,fontWeight:FontWeight.bold)),
+      const SizedBox(height:8),
+      const Text('مجموع پرداخت جدید (تومان)',textAlign:TextAlign.center),
+      Text(_formatMoney(total/10),textAlign:TextAlign.center,style:const TextStyle(fontSize:24,fontWeight:FontWeight.w800)),
+      const Divider(),
+      Row(children:[
+        Expanded(child:Column(children:[const Text('رأس پایه'),Text(base==null?'—':_formatJalali(base),style:const TextStyle(fontWeight:FontWeight.bold))])),
+        Expanded(child:Column(children:[const Text('مهلت حاصل از نقد'),Text('$extension روز',style:const TextStyle(color:teal,fontSize:20,fontWeight:FontWeight.bold))])),
+      ]),
+      const SizedBox(height:16),
+      Center(child:SizedBox(width:146,height:146,child:Stack(alignment:Alignment.center,children:[
+        SizedBox.expand(child:CircularProgressIndicator(value:1-share,strokeWidth:15,color:teal,backgroundColor:gold)),
+        Column(mainAxisSize:MainAxisSize.min,children:[Text('${(100*(1-share)).toStringAsFixed(1)}٪',style:const TextStyle(fontSize:25,fontWeight:FontWeight.bold)),const Text('سهم چک')]),
+      ]))),
+      const SizedBox(height:14),
+      Row(children:[
+        Expanded(child:Column(children:[const Text('نقدی (تومان)',style:TextStyle(color:gold)),FittedBox(child:Text(_formatMoney(cash/10),style:const TextStyle(fontSize:18,fontWeight:FontWeight.bold))),Text('${(share*100).toStringAsFixed(1)}٪')])),
+        Expanded(child:Column(children:[const Text('چکی (تومان)',style:TextStyle(color:teal)),FittedBox(child:Text(_formatMoney(cheque/10),style:const TextStyle(fontSize:18,fontWeight:FontWeight.bold))),Text('${((1-share)*100).toStringAsFixed(1)}٪')])),
+      ]),
+      const Divider(),
+      const Text('سررسید چک',textAlign:TextAlign.center),
+      Text(due==null?'—':_formatJalali(due),textAlign:TextAlign.center,style:const TextStyle(fontSize:24,fontWeight:FontWeight.bold)),
+      Row(children:[
+        Expanded(child:OutlinedButton(onPressed:_saving||b==null||extension<=0?null:()=>_suggestCash(data,extension:max(0,extension-10)),child:const Text('− ۱۰ روز'))),
+        const SizedBox(width:8),
+        Expanded(child:FilledButton(onPressed:_saving||b==null?null:()=>_suggestCash(data),child:const Text('+ ۱۰ روز'))),
+      ]),
+      TextButton(onPressed:_saving||b==null?null:()=>_suggestCash(data,extension:0),child:const Text('بازنشانی محاسبات ترکیبی')),
+    ])));
   }
 
   double _amount(TextEditingController controller) {
@@ -751,8 +864,7 @@ class _InvoiceSettlementPageState extends ConsumerState<InvoiceSettlementPage> {
                 if (_showCombined) ...[
                   OutlinedButton.icon(onPressed: _saving || _extraCheques.length >= 99 ? null : () => _addSuggestedCheque(data),
                     icon: const Icon(Icons.add), label: const Text('افزودن چک جدید')),
-                  OutlinedButton.icon(onPressed: _saving ? null : () => _suggestCash(data),
-                    icon: const Icon(Icons.payments_outlined), label: const Text('پیشنهاد پرداخت نقدی + چک (۱۰ روز)')),
+                  _combinedCard(data),
                 ],
                 Text(_automaticDueDate(data) == null ? 'سررسید پیشنهادی: —' : 'سررسید پیشنهادی: ${_formatJalali(_automaticDueDate(data)!)}'),
                 if (_chequeDueDate != null) TextButton(onPressed: _saving ? null : () => setState(() => _chequeDueDate = null), child: const Text('بازگشت به سررسید خودکار')),
@@ -902,17 +1014,25 @@ class _InvoiceSettlementPageState extends ConsumerState<InvoiceSettlementPage> {
 
   Widget _existingPaymentCard(InvoiceSettlementPreparation data) {
     final net = maxBigInt(BigInt.zero,(_units(data.totalRemainingAmount) ?? BigInt.zero)-_oldTotal-(_units(_discountController.text) ?? BigInt.zero));
+    final sortedPayments = [...data.existingPayments]..sort((a,b) {
+      final cmp = (DateTime.tryParse(b.date)?.millisecondsSinceEpoch ?? 0).compareTo(DateTime.tryParse(a.date)?.millisecondsSinceEpoch ?? 0);
+      return cmp != 0 ? cmp : b.paymentId.compareTo(a.paymentId);
+    });
+    String paymentDate(ExistingSettlementPayment p) {
+      final date = DateTime.tryParse(p.date);
+      return date == null ? '—' : _formatJalali(Jalali.fromDateTime(date));
+    }
     return Card(child: ExpansionTile(
       leading: const Icon(Icons.account_balance_wallet_outlined),
       title: const Text('استفاده از پرداخت‌های قبلی'),
       subtitle: Text('اعتبار انتخاب‌شده: ${_formatMoney(_oldTotal.toDouble()/10000)} ریال'),
       children:[
         if(data.existingPayments.isEmpty) const ListTile(title:Text('پرداخت تخصیص‌نیافته‌ای برای این شرکت وجود ندارد.')),
-        for(final p in data.existingPayments) ListTile(
+        for(final p in sortedPayments) ListTile(
           leading: Checkbox(value:_oldPayments.containsKey(_paymentKey(p)),
             onChanged:_saving ? null : (v)=>_applyOldPayment(data,p,v==true?_oldLimit(data,p):BigInt.zero)),
           title:Text('${p.kind=='CHEQUE'?'چک':'واریز'} ${p.reference ?? ''}'),
-          subtitle:Text('اعتبار: ${_formatMoney(double.parse(p.available))} ریال\nتخصیص: ${_formatMoney((_oldPayments[_paymentKey(p)]??BigInt.zero).toDouble()/10000)} ریال'),
+          subtitle:Text('اعتبار: ${_formatMoney(double.parse(p.available))} ریال\nتاریخ: ${paymentDate(p)} | تخصیص: ${_formatMoney((_oldPayments[_paymentKey(p)]??BigInt.zero).toDouble()/10000)} ریال'),
           trailing:IconButton(tooltip:'تغییر مبلغ تخصیص',icon:const Icon(Icons.edit_outlined),onPressed:_saving?null:()=>_editOldAmount(data,p)),
         ),
         Padding(padding:const EdgeInsets.all(12),child:Text('باقی‌مانده برای پرداخت جدید: ${_formatMoney(net.toDouble()/10000)} ریال',style:const TextStyle(fontWeight:FontWeight.bold))),
