@@ -12,14 +12,17 @@ import '../../domain/settlement_period_capacity.dart';
 import '../../domain/settlement_split.dart';
 import '../../../cheques/presentation/providers/active_cheques_provider.dart';
 import '../../../dashboard/presentation/providers/dashboard_provider.dart';
+import '../../../cash_payments/presentation/providers/active_cash_payments_provider.dart';
+import '../../../settings/presentation/providers/communication_settings_provider.dart';
 import '../../../settings/presentation/providers/app_preferences_provider.dart';
 
 class _ExtraCheque {
   final amount = TextEditingController();
   final number = TextEditingController();
+  final sayad = TextEditingController();
   String? bankId;
   Jalali? due;
-  void dispose() { amount.dispose(); number.dispose(); }
+  void dispose() { amount.dispose(); number.dispose(); sayad.dispose(); }
 }
 
 class InvoiceSettlementPage extends ConsumerStatefulWidget {
@@ -40,6 +43,8 @@ class _InvoiceSettlementPageState extends ConsumerState<InvoiceSettlementPage> {
   final _formKey = GlobalKey<FormState>();
   final _chequeAmountController = TextEditingController();
   final _chequeNumberController = TextEditingController();
+  final _sayadController = TextEditingController();
+  bool _notesInitialized = false;
   final _cashAmountController = TextEditingController();
   final _trackingNumberController = TextEditingController();
   final _discountController = TextEditingController();
@@ -94,7 +99,20 @@ class _InvoiceSettlementPageState extends ConsumerState<InvoiceSettlementPage> {
       await widget.repository.createSettlement(request);
       if (!mounted) return;
       setState(() => _pendingRequest=null);
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('پرداخت فاکتورها با موفقیت ثبت شد.')));
+      var refreshed = false;
+      try {
+        final result = await ref.read(syncServiceProvider).syncNow();
+        refreshed = result.performedServerCheck && !result.hasFailures && !result.serverUnavailable;
+      } catch (_) { /* Payment already committed: never retry because refresh failed. */ }
+      if (!mounted) return;
+      ref.invalidate(activeChequesProvider);
+      ref.invalidate(activeChequeLookupProvider);
+      ref.invalidate(activeCashPaymentsProvider);
+      ref.invalidate(activeCashPaymentLookupProvider);
+      ref.invalidate(closedChequeCommitmentsProvider);
+      ref.invalidate(dashboardSummaryProvider);
+      ref.invalidate(unregisteredChequesCardProvider);
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(refreshed ? 'پرداخت فاکتورها با موفقیت ثبت شد.' : 'پرداخت در سرور ثبت شد؛ همگام‌سازی لیست‌ها کامل نشد. پرداخت را تکرار نکنید.')));
       Navigator.of(context).pop(true);
     } catch (_) {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('نتیجه پرداخت تأیید نشد؛ همان درخواست را بررسی کنید.')));
@@ -261,6 +279,7 @@ class _InvoiceSettlementPageState extends ConsumerState<InvoiceSettlementPage> {
     for (final cheque in _extraCheques) { cheque.dispose(); }
     _chequeAmountController.dispose();
     _chequeNumberController.dispose();
+    _sayadController.dispose();
     _cashAmountController.dispose();
     _trackingNumberController.dispose();
     _discountController.dispose();
@@ -557,6 +576,7 @@ class _InvoiceSettlementPageState extends ConsumerState<InvoiceSettlementPage> {
             'amount': _amount(_chequeAmountController),
             'bankAccountId': _chequeBankAccountId,
             'chequeNumber': _chequeNumberController.text.trim(),
+            'sayadId': extractEnglishDigits(_sayadController.text),
             'chequeDate': _chequeDate.toDateTime().toIso8601String(),
             if (finalDueDate != null)
               'dueDate': finalDueDate.toDateTime().toIso8601String(),
@@ -565,6 +585,7 @@ class _InvoiceSettlementPageState extends ConsumerState<InvoiceSettlementPage> {
             'amount': _amount(c.amount),
             'bankAccountId': c.bankId,
             'chequeNumber': c.number.text.trim(),
+            'sayadId': extractEnglishDigits(c.sayad.text),
             'chequeDate': _chequeDate.toDateTime().toIso8601String(),
             'dueDate': c.due!.toDateTime().toIso8601String(),
           }],
@@ -640,6 +661,11 @@ class _InvoiceSettlementPageState extends ConsumerState<InvoiceSettlementPage> {
 
   Widget _buildForm(InvoiceSettlementPreparation data) {
     _formData = data;
+    if (!_notesInitialized) {
+      _notesInitialized = true;
+      final numbers = data.invoices.map((i) => i.invoiceNumber ?? i.id).join('، ');
+      _notesController.text = 'بابت تسویه فاکتورهای شماره $numbers';
+    }
     final remaining = double.parse(data.totalRemainingAmount);
     final afterSettlement = remaining - _enteredTotal;
 
@@ -785,7 +811,8 @@ class _InvoiceSettlementPageState extends ConsumerState<InvoiceSettlementPage> {
           const SizedBox(height: 8),
           TextFormField(
             controller: _notesController,
-            maxLines: 2,
+            maxLength: 1000,
+            maxLines: 3,
             decoration: const InputDecoration(
               labelText: 'توضیحات تسویه',
               border: OutlineInputBorder(),
@@ -1020,6 +1047,8 @@ class _InvoiceSettlementPageState extends ConsumerState<InvoiceSettlementPage> {
       TextFormField(controller: c.number, decoration: const InputDecoration(labelText: 'شماره چک', border: OutlineInputBorder()),
         validator: (v) => v == null || v.trim().isEmpty ? 'شماره چک را وارد کنید' : null),
       const SizedBox(height: 8),
+      _sayadField(c.sayad),
+      const SizedBox(height: 8),
       _bankField(accounts: data.bankAccounts, value: c.bankId, label: 'حساب صادرکننده چک', onChanged: (v) { setState(() => c.bankId = v); _suggestNumber(v,c.number); }),
       _dateButton(label: 'سررسید چک', value: c.due, onPressed: () async {
         final picked = await pickFinancialDate(context, c.due ?? _automaticDueDate(data) ?? _chequeDate);
@@ -1038,6 +1067,8 @@ class _InvoiceSettlementPageState extends ConsumerState<InvoiceSettlementPage> {
         decoration: const InputDecoration(labelText: 'شماره چک', border: OutlineInputBorder()),
         validator: (v) => v == null || v.trim().isEmpty ? 'شماره چک را وارد کنید' : null),
       const SizedBox(height: 8),
+      _sayadField(_sayadController),
+      const SizedBox(height: 8),
       _amountField(controller: _chequeAmountController, label: 'مبلغ چک (ریال)', isRequired: true),
       Row(children: [
         Expanded(child: _dateButton(label: 'تاریخ صدور', value: _chequeDate, onPressed: () => _pickDate(field: 'cheque'))),
@@ -1049,6 +1080,15 @@ class _InvoiceSettlementPageState extends ConsumerState<InvoiceSettlementPage> {
       ]),
     ])));
   }
+
+  Widget _sayadField(TextEditingController controller) => TextFormField(
+    controller: controller,
+    textDirection: TextDirection.ltr,
+    keyboardType: TextInputType.number,
+    inputFormatters: [const ChequeDigitOnlyFormatter(), LengthLimitingTextInputFormatter(16)],
+    decoration: const InputDecoration(labelText: 'شناسه ۱۶ رقمی صیاد', border: OutlineInputBorder()),
+    validator: (v) => extractEnglishDigits(v ?? '').length == 16 ? null : 'شناسه صیاد باید ۱۶ رقم باشد',
+  );
 
   Widget _cashFields(List<InvoiceSettlementBankAccount> accounts) {
     return Card(

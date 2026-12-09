@@ -10,6 +10,7 @@ import {
   IsString,
   IsUUID,
   MaxLength,
+  Matches,
   Min,
   ValidateNested,
 } from 'class-validator';
@@ -26,6 +27,11 @@ class InvoiceSettlementChequeDto {
   @IsString()
   @MaxLength(100)
   chequeNumber: string;
+
+  @IsOptional()
+  @IsString()
+  @Matches(/^[0-9]{16}$/)
+  sayadId?: string;
 
   @IsDateString()
   chequeDate: string;

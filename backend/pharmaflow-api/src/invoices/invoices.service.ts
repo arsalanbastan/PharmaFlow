@@ -855,6 +855,7 @@ export class InvoicesService {
               bankAccountId: cheque.bankAccountId,
               status: 'Issued',
               isRegisteredInSayad: false,
+              ...(cheque.sayadId ? { sayadId: cheque.sayadId } : {}),
               description:
                 cheque.description?.trim() || dto.notes?.trim() || null,
             },
