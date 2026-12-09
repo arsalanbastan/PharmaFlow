@@ -19,11 +19,13 @@ class AppPreferences {
     required this.displayName,
     required this.thresholds,
     required this.largeAmountThreshold,
+    this.smartCashPercent = 25,
   });
 
   final String displayName;
   final DashboardThresholds thresholds;
   final int largeAmountThreshold;
+  final int smartCashPercent;
 }
 
 const DashboardThresholds defaultDashboardThresholds = DashboardThresholds(
@@ -46,6 +48,7 @@ final appPreferencesProvider = FutureProvider<AppPreferences>((ref) async {
       red: settings.redThreshold,
     ),
     largeAmountThreshold: settings.largeAmountThreshold,
+    smartCashPercent: await repository.loadSmartCashPercent(),
   );
 });
 
@@ -53,6 +56,11 @@ class AppPreferencesActions {
   const AppPreferencesActions(this._ref);
 
   final Ref _ref;
+
+  Future<void> saveSmartCashPercent(int value) async {
+    await _ref.read(connectionSettingsRepositoryProvider).saveSmartCashPercent(value);
+    _ref.invalidate(appPreferencesProvider);
+  }
 
   Future<void> saveDisplayName(String value) async {
     final trimmed = value.trim();

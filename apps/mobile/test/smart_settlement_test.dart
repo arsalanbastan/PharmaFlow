@@ -15,6 +15,16 @@ void main(){
     expect(plans.first.cash,BigInt.from(20));
     expect(plans.first.cheques.single.amount,BigInt.from(80));
   });
+  test('zero cash cap and supplier grace permit later cheque without cash',(){
+    final plans=smartSettlementPlans(total:BigInt.from(100),targetMoment:BigInt.from(2000),cashDay:0,periods:[p(30,0,100)],maxCashPercent:0,graceDays:10);
+    expect(plans.single.cash,BigInt.zero);
+    expect(plans.single.cheques.single.period.day,30);
+  });
+  test('cash cap is respected with grace applied to cheque only',(){
+    final plans=smartSettlementPlans(total:BigInt.from(100),targetMoment:BigInt.from(2000),cashDay:0,periods:[p(35,0,100)],maxCashPercent:20,graceDays:10);
+    expect(plans.single.cash,BigInt.from(20));
+    expect(smartSettlementPlans(total:BigInt.from(100),targetMoment:BigInt.from(2000),cashDay:0,periods:[p(35,0,100)],maxCashPercent:19,graceDays:10),isEmpty);
+  });
   test('rejects excessive cash and insufficient capacity',(){
     expect(smartSettlementPlans(total:BigInt.from(100),targetMoment:BigInt.from(2000),cashDay:0,periods:[p(40,0,100)]),isEmpty);
     expect(smartSettlementPlans(total:BigInt.from(100),targetMoment:BigInt.from(2000),cashDay:0,periods:[p(20,90,100)]),isEmpty);

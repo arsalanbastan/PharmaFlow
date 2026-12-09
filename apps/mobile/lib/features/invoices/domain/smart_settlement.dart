@@ -8,7 +8,7 @@ BigInt _max(BigInt a, BigInt b) => a > b ? a : b;
 BigInt _capacity(SmartPeriod p) => _max(BigInt.zero,p.limit-p.existing);
 
 /// Search one or two distinct periods. Never exceed the configured ceiling,
-/// cash cap, or original weighted maturity. Permit at most half a day earlier
+/// cash cap, or weighted maturity including explicitly granted cheque grace. Permit at most half a day earlier
 /// to account for rounding; do not silently add supplier grace.
 List<SmartPlan> smartSettlementPlans({
   required BigInt total,
@@ -16,14 +16,17 @@ List<SmartPlan> smartSettlementPlans({
   required int cashDay,
   required List<SmartPeriod> periods,
   int maxCashPercent = 25,
+  int graceDays = 0,
 }) {
-  if (total <= BigInt.zero || maxCashPercent < 0 || maxCashPercent >= 100) return [];
+  if (total <= BigInt.zero || maxCashPercent < 0 || maxCashPercent >= 100 || graceDays < 0) return [];
+  // Grace is granted on the remaining cheque balance only, not cash.
+  final grace = BigInt.from(graceDays);
   final maxCash = _min(total-BigInt.one,total*BigInt.from(maxCashPercent)~/BigInt.from(100));
   final dates = periods.where((p)=>p.day>=cashDay && _capacity(p)>BigInt.zero && p.limit>BigInt.zero).toList()
     ..sort((a,b)=>a.day.compareTo(b.day));
   final plans = <SmartPlan>[];
   BigInt moment(BigInt cash, BigInt first, int d1, int d2) =>
-      cash*BigInt.from(cashDay)+first*BigInt.from(d1)+(total-cash-first)*BigInt.from(d2);
+      cash*BigInt.from(cashDay)+first*(BigInt.from(d1)-grace)+(total-cash-first)*(BigInt.from(d2)-grace);
   for(var i=0;i<dates.length;i++){
     final a=dates[i];
     for(var j=i;j<dates.length;j++){

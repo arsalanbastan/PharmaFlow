@@ -549,6 +549,7 @@ class _InvoiceSettlementPageState extends ConsumerState<InvoiceSettlementPage> {
       ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('برای پیشنهاد هوشمند، مانده ریالی کامل، رأس معتبر و بدون چک اضافی لازم است.')));
       return;
     }
+    final grace = _graceDays;
     setState(()=>_smartBusy=true);
     try {
       final sync = await ref.read(syncServiceProvider).syncNow();
@@ -563,12 +564,12 @@ class _InvoiceSettlementPageState extends ConsumerState<InvoiceSettlementPage> {
       final settings = await ref.read(appPreferencesProvider.future);
       if (!mounted) return;
       final current = _combinedBasisFor(data);
-      if (current != basis) throw StateError('Payment inputs changed.');
+      if (current != basis || _graceDays != grace) throw StateError('Payment inputs changed.');
       final existing = commitmentEligibleCheques(active,closedIds:closed).map((c)=>PlannedChequeCommitment(c.dueDate,c.amountRial)).toList();
       final ceiling = settings.thresholds.red;
       int civilDay(DateTime d)=>DateTime.utc(d.year,d.month,d.day).millisecondsSinceEpoch~/86400000;
       Jalali jalali(int d)=>Jalali.fromDateTime(DateTime.fromMillisecondsSinceEpoch(d*86400000,isUtc:true));
-      final base = _baseDay(basis);
+      final base = _baseDay(basis) + grace;
       final issueDay = civilDay(_chequeDate.toDateTime());
       final first = max(max(basis.cashDay,issueDay),base-30);
       final last = max(first,base+90);
@@ -580,16 +581,16 @@ class _InvoiceSettlementPageState extends ConsumerState<InvoiceSettlementPage> {
         candidates.add((day:d,existing:BigInt.from(period.existing),limit:BigInt.from(ceiling)));
       }
       final total=basis.total~/unit;
-      final plans=smartSettlementPlans(total:total,targetMoment:basis.moment~/unit,cashDay:basis.cashDay,periods:candidates);
+      final plans=smartSettlementPlans(total:total,targetMoment:basis.moment~/unit,cashDay:basis.cashDay,periods:candidates,maxCashPercent:settings.smartCashPercent,graceDays:grace);
       if(!mounted)return;
       if(plans.isEmpty){
-        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('با سقف فعلی تعهدات و حداکثر ۲۵٪ نقد، پیشنهاد سازگار با رأس پیدا نشد. مبالغ را دستی تنظیم کنید.')));
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text('با سقف فعلی تعهدات و حداکثر ${settings.smartCashPercent}٪ نقد، پیشنهاد سازگار با رأس پیدا نشد. مبالغ را دستی تنظیم کنید.')));
         return;
       }
       final chosen=await showModalBottomSheet<SmartPlan>(context:context,isScrollControlled:true,builder:(ctx)=>Directionality(
         textDirection:TextDirection.rtl,child:SafeArea(child:FractionallySizedBox(heightFactor:0.85,child:ListView(padding:const EdgeInsets.all(16),children:[
           const Text('پیشنهاد هوشمند پرداخت',style:TextStyle(fontSize:22,fontWeight:FontWeight.bold)),
-          const Text('حداکثر ۲۵٪ نقد، بررسی ۳۰ روز پیش تا ۹۰ روز پس از رأس؛ بدون مهلت اضافی. اولویت: کمترین نقد، سپس کمترین فشار تعهدات.'),
+          Text('حداکثر ${settings.smartCashPercent}٪ نقد | اضافه مهلت توافقی: $grace روز | بررسی ۳۰ روز پیش تا ۹۰ روز پس از رأس توافقی. اولویت: کمترین نقد، سپس کمترین فشار تعهدات.'),
           const SizedBox(height:12),
           for(var i=0;i<plans.length;i++) Card(child:Padding(padding:const EdgeInsets.all(12),child:Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
             Text(i==0?'پیشنهاد اول':'پیشنهاد ${i+1}',style:const TextStyle(fontWeight:FontWeight.bold,fontSize:18)),
@@ -606,7 +607,7 @@ class _InvoiceSettlementPageState extends ConsumerState<InvoiceSettlementPage> {
           ]))),
         ])))));
       if(!mounted||chosen==null)return;
-      if(_combinedBasisFor(data)!=basis)throw StateError('Payment inputs changed.');
+      if(_combinedBasisFor(data)!=basis || _graceDays!=grace)throw StateError('Payment inputs changed.');
       _combinedBasis=null; _combinedExtension=0;
       _applyCombined(basis.total,chosen.cash*unit,due:jalali(chosen.cheques.first.period.day));
       _adjusting=true;
