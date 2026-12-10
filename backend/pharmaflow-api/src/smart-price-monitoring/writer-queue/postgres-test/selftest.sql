@@ -1,0 +1,36 @@
+BEGIN;
+DO $$
+DECLARE j uuid:=gen_random_uuid(); j2 uuid:=gen_random_uuid(); l uuid:=gen_random_uuid(); l2 uuid:=gen_random_uuid(); p text:=gen_random_uuid()::text; d text:=gen_random_uuid()::text; payload jsonb; r writer_queue_v1.job%ROWTYPE;
+BEGIN
+ IF current_database()<>'pharmaflow_writer_queue_test' THEN RAISE EXCEPTION 'UNSAFE_DATABASE_TARGET'; END IF;
+ payload:=jsonb_build_object('requestId',j::text,'changes',jsonb_build_array(jsonb_build_object('drugId',133,'field','SalesPrice','expected','505000.0000','newValue','515000.0000')));
+ PERFORM writer_queue_v1.enqueue(j,d,'test',payload,ARRAY[p]);
+ PERFORM writer_queue_v1.enqueue(j,d,'test',payload,ARRAY[p]);
+ IF (SELECT count(*) FROM writer_queue_v1.job WHERE id=j)<>1 THEN RAISE EXCEPTION 'DUPLICATE_JOB'; END IF;
+ RAISE NOTICE 'PASS | enqueue and replay';
+ BEGIN PERFORM writer_queue_v1.enqueue(j,d,'other',payload,ARRAY[p]); RAISE EXCEPTION 'TEST_NOT_BLOCKED'; EXCEPTION WHEN OTHERS THEN IF SQLERRM<>'REQUEST_ID_CONFLICT' THEN RAISE; END IF; END;
+ RAISE NOTICE 'PASS | conflicting request';
+ BEGIN PERFORM writer_queue_v1.enqueue(j2,d,'test',jsonb_set(payload,'{requestId}',to_jsonb(j2::text)),ARRAY[p]); RAISE EXCEPTION 'TEST_NOT_BLOCKED'; EXCEPTION WHEN unique_violation THEN NULL; END;
+ IF EXISTS(SELECT 1 FROM writer_queue_v1.job WHERE id=j2) THEN RAISE EXCEPTION 'PARTIAL_JOB'; END IF;
+ RAISE NOTICE 'PASS | proposal uniqueness and atomic enqueue';
+ IF EXISTS(SELECT 1 FROM writer_queue_v1.claim(d||'-other',l)) THEN RAISE EXCEPTION 'WRONG_DEVICE'; END IF;
+ SELECT * INTO r FROM writer_queue_v1.claim(d,l);
+ IF r.id IS DISTINCT FROM j OR r.lease IS DISTINCT FROM l OR r.payload IS DISTINCT FROM payload THEN RAISE EXCEPTION 'BAD_CLAIM'; END IF;
+ IF EXISTS(SELECT 1 FROM writer_queue_v1.claim(d,l2)) THEN RAISE EXCEPTION 'DOUBLE_CLAIM'; END IF;
+ RAISE NOTICE 'PASS | device binding and active lease';
+ UPDATE writer_queue_v1.job SET lease_until=clock_timestamp()-interval '1 second' WHERE id=j;
+ SELECT * INTO r FROM writer_queue_v1.claim(d,l2);
+ IF r.id IS DISTINCT FROM j OR r.attempts<>2 OR r.payload IS DISTINCT FROM payload THEN RAISE EXCEPTION 'BAD_RECLAIM'; END IF;
+ BEGIN PERFORM writer_queue_v1.complete(j,d,l,'APPLIED'); RAISE EXCEPTION 'TEST_NOT_BLOCKED'; EXCEPTION WHEN OTHERS THEN IF SQLERRM<>'INVALID_LEASE' THEN RAISE; END IF; END;
+ RAISE NOTICE 'PASS | expired lease and same request ID';
+ IF writer_queue_v1.complete(j,d,l2,'ALREADY_APPLIED')<>'APPLIED' THEN RAISE EXCEPTION 'BAD_COMPLETION'; END IF;
+ IF EXISTS(SELECT 1 FROM writer_queue_v1.claim(d,l)) THEN RAISE EXCEPTION 'TERMINAL_RECLAIM'; END IF;
+ RAISE NOTICE 'PASS | replay acknowledgement';
+ PERFORM writer_queue_v1.enqueue(j2,d,'test',jsonb_set(payload,'{requestId}',to_jsonb(j2::text)),ARRAY[p||'-2']);
+ SELECT * INTO r FROM writer_queue_v1.claim(d,l);
+ IF r.id IS DISTINCT FROM j2 OR writer_queue_v1.complete(j2,d,l,'UNKNOWN')<>'REVIEW' THEN RAISE EXCEPTION 'BAD_REVIEW'; END IF;
+ IF EXISTS(SELECT 1 FROM writer_queue_v1.claim(d,l2)) THEN RAISE EXCEPTION 'REVIEW_RECLAIM'; END IF;
+ RAISE NOTICE 'PASS | unknown result requires review';
+END $$;
+ROLLBACK;
+SELECT 'WRITER_QUEUE_SQL_SELFTEST=PASS' AS result;

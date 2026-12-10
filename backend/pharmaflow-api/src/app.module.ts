@@ -1,3 +1,4 @@
+import { WriterQueueIntegrationModule } from './smart-price-monitoring/writer-queue/writer-queue.integration';
 import { ConnectModule } from './connect/connect.module';
 import { PriceIncreasesModule } from './price-increases/price-increases.module';
 import { Module } from '@nestjs/common';
@@ -25,6 +26,7 @@ import { StaffSettingsModule } from './staff-settings/staff-settings.module';
 
 @Module({
   imports: [
+    WriterQueueIntegrationModule,
     PrismaModule,
     ConnectModule,
     PriceIncreasesModule,

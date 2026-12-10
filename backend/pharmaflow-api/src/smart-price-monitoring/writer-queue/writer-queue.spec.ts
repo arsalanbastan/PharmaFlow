@@ -1,0 +1,18 @@
+import { WriterQueue, Proposal } from './writer-queue';
+const p=(id='p',eligible=true):Proposal=>({id,eligible,source:'offline-test',evidenceHash:'a'.repeat(64),change:{drugId:133,field:'SalesPrice',expected:'505000',newValue:'515000'}});
+let q:WriterQueue;let now:number;beforeEach(()=>{now=1000;q=new WriterQueue(()=>now);q.addProposal(p());});
+const submit=()=>q.enqueue(['p'],'d','m',q.confirmLocal('d','m'));
+test('writer contract and exact monetary strings',()=>{const j=submit();expect(q.payload(j)).toEqual({requestId:j.id,changes:[{drugId:133,field:'SalesPrice',expected:'505000.0000',newValue:'515000.0000'}]});});
+test('requires local confirmation',()=>expect(()=>q.enqueue(['p'],'d','m','bad')).toThrow('LOCAL_CONFIRMATION_REQUIRED'));
+test('wrong device confirmation',()=>expect(()=>q.enqueue(['p'],'other','m',q.confirmLocal('d','m'))).toThrow('LOCAL_CONFIRMATION_REQUIRED'));
+test('expired confirmation',()=>{const t=q.confirmLocal('d','m');now+=60000;expect(()=>q.enqueue(['p'],'d','m',t)).toThrow('LOCAL_CONFIRMATION_REQUIRED');});
+test('unverified proposal blocked',()=>{q.addProposal(p('x',false));expect(()=>q.enqueue(['x'],'d','m',q.confirmLocal('d','m'))).toThrow('PROPOSAL_NOT_ELIGIBLE');});
+test('duplicate proposal blocked',()=>{submit();expect(submit).toThrow('PROPOSAL_NOT_ELIGIBLE');});
+test('wrong device cannot claim',()=>{submit();expect(q.claim('other')).toBeUndefined();});
+test('lease prevents simultaneous claim',()=>{submit();expect(q.claim('d')).toBeDefined();expect(q.claim('d')).toBeUndefined();});
+test('expired lease retains request ID',()=>{const j=submit();const a=q.claim('d')!;now+=120000;const b=q.claim('d')!;expect(b.id).toBe(j.id);expect(b.lease).not.toBe(a.lease);expect(b.changes).toEqual(a.changes);expect(()=>q.complete(j.id,'d',a.lease!,'APPLIED')).toThrow('INVALID_LEASE');});
+test('acknowledges writer replay without new write',()=>{const j=submit();const a=q.claim('d')!;expect(q.complete(j.id,'d',a.lease!,'ALREADY_APPLIED').state).toBe('APPLIED');expect(q.claim('d')).toBeUndefined();});
+test('uncertain result goes to review',()=>{const j=submit();const a=q.claim('d')!;expect(q.complete(j.id,'d',a.lease!,'UNKNOWN').state).toBe('REVIEW');expect(q.claim('d')).toBeUndefined();});
+test('rejects decreases',()=>{const x=p('x');x.change.newValue='500000';q.addProposal(x);expect(()=>q.enqueue(['x'],'d','m',q.confirmLocal('d','m'))).toThrow('NOT_INCREASE');});
+test('rejects duplicate fields across proposals',()=>{q.addProposal(p('x'));expect(()=>q.enqueue(['p','x'],'d','m',q.confirmLocal('d','m'))).toThrow('DUPLICATE_FIELD');});
+test('copies immutable payload',()=>{const j=submit();j.changes[0].newValue='1';expect(q.get(j.id)!.changes[0].newValue).toBe('515000.0000');});

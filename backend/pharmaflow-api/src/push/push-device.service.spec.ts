@@ -8,11 +8,25 @@ describe('PushDeviceService', () => {
     username: 'manager',
     displayName: 'Manager',
     role: 'MANAGER' as const,
+    permissions: {
+      managerAppAccess: true,
+      canCreateOrders: true,
+      canCreateCheques: true,
+      canCreateCashPayments: true,
+      canViewFinancialReports: true,
+    },
   };
 
   const staff = {
     ...manager,
     role: 'STAFF' as const,
+    permissions: {
+      managerAppAccess: false,
+      canCreateOrders: true,
+      canCreateCheques: false,
+      canCreateCashPayments: false,
+      canViewFinancialReports: false,
+    },
   };
 
   const existingDevice = {
