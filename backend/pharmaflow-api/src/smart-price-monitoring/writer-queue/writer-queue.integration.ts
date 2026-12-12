@@ -1,3 +1,4 @@
+import { WriterDeviceController, WriterDeviceService } from './writer-device.integration';
 import { Controller, Get, Module, Injectable, NotFoundException, ForbiddenException, UseGuards, Header } from '@nestjs/common';
 import { AuthModule } from '../../auth/auth.module';
 import { AuthGuard } from '../../auth/auth.guard';
@@ -27,5 +28,5 @@ export class WriterQueueStatusController {
   @Header('Cache-Control','no-store')
   status() { return this.service.status(); }
 }
-@Module({imports:[AuthModule, PrismaModule],controllers:[WriterQueueStatusController],providers:[WriterQueueStatusService]})
+@Module({imports:[AuthModule, PrismaModule],controllers:[WriterQueueStatusController, WriterDeviceController],providers:[WriterQueueStatusService, WriterDeviceService]})
 export class WriterQueueIntegrationModule {}

@@ -1,3 +1,4 @@
+import { SmartPricePreviewController } from './smart-price-preview.controller';
 import { Module } from '@nestjs/common';
 
 import { AuditModule } from '../audit/audit.module';
@@ -7,7 +8,7 @@ import { AdminService } from './admin.service';
 
 @Module({
   imports: [PrismaModule, AuditModule],
-  controllers: [AdminController],
+  controllers: [AdminController, SmartPricePreviewController],
   providers: [AdminService],
 })
 export class AdminModule {}
